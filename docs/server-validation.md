@@ -2,9 +2,25 @@
 
 **Pilot in progress.** On 2026-12-12 a supervised Unraid 7.4.1 x86_64 pilot installed 0.1.0 from `6c8cffc` with both tools disabled. Startup exposed a non-executable script header in Unraid's cron helper. Version 0.1.1 from `4c8d5f4` (archive SHA256 `d2bee4b64e7610bfc8b7d98a0b9726544e8685a048e73c85d4e776a7cf656b93`) fixed registration before takeover.
 
-Claude Code 2.1.332 and Codex 0.174.0 were adopted separately. The running Codex processes remained in place. Each tool published a second generation. Both schedule copies matched the expected changes and the installed cron contained only the manager jobs for these tools. The monitor then picked up its own SQLite activity. Check that an idle Codex save settles after upgrading to 0.1.2. No array events were triggered. Reserve disruptive tests for an isolated test system.
+Claude Code 2.1.332 and Codex 0.174.0 were adopted separately. The running Codex processes remained in place. Each tool published a second generation. Both schedule copies matched the expected changes and the installed cron contained only the manager jobs for these tools. The monitor then picked up its own SQLite activity. Idle saves settled on 0.1.4. No array events were triggered. Reserve disruptive tests for an isolated test system.
 
 Record commit, package SHA256, Unraid version, tool versions, date, operator, result, and secret-free evidence for every gate. The intended first host is Unraid 7.3.4 x86_64. Don't infer support from a desktop Linux pass.
+
+## 0.1.4 pilot and 0.1.5 catalog evidence
+
+On 2026-12-12 the operator used a supervised SSH session on BadDong (Unraid 7.4.1 x86_64). The 0.1.4 working tree was based on `b878249`. Its archive SHA256 was `0c9c165695c42f1f46c55c7f585ab1f168baca161e8be12f1ba2a0827ed07fe0` and its manifest SHA256 was `1014cfaf78529e78702fd863f536dbedfb644d3005beec5287436cc5c44f367f`. The live upgrade from 0.1.3 kept the empty catalog. After confirming both adoptions were committed, reapplying Codex policy wrote the daemon preference in RAM and the selected generation. Existing CLI process identities, settings, hooks and schedules matched preflight. Both monitors settled with no pending work. Codex CLI 0.174.0 and daemon 0.177.4 still need a restart and Codex hook trust review. No array events or live vendor upgrades ran.
+
+The operator tested both vendors in disposable fixture homes and repeated with a private candidate binary in mount and PID namespaces with RAM storage. The tests called the scheduled worker directly. They did not wait for wall-clock cron or use production accounts. Both [installer digests](upstream-contracts.md) matched. Native fresh install, disabled tick, manual update, equal-version skip, confirmed downgrade and enabled tick took about 40 seconds per tool. Installed and saved versions agreed. This measures empty homes on tmpfs, not production save performance.
+
+- **Claude** passed for [stable](https://downloads.claude.ai/claude-code-releases/stable) 2.1.332 and [latest](https://downloads.claude.ai/claude-code-releases/latest) 2.1.346. Doctor reported disabled on both. A private offline proxy saw no downloads.claude.ai requests during either short interactive startup. Both manual commands attempted that host. With networking available, `claude update` succeeded and the manager retained the newer version against an older pin. Update Now worked with scheduling on and off. An active CLI deferred a scheduled switch. Turning deferral off allowed the switch with the original process still on its old executable and restart required.
+- A modified installer failed before execution. A mismatched staged version left both selections at 2.1.332. Forced rsync failure after activation reported installation succeeded and persistence failed, with live 2.1.346 and saved 2.1.332. A subsequent save converged. Confirmed rollback restored both selections and two generations remained.
+- **Codex remains blocked.** CLI 0.174.0 and 0.177.4 exposed disabled in-app updates. The isolated eligible 0.177.4 updater exited at its first 300-second check after disabling automatic updates. The daemon remained alive. Restart with the preference off spawned no updater. Manual daemon update attempted the installer. Signed-out CLI startup reached a welcome screen and contacted GitHub and ChatGPT hosts through a rejecting proxy. Hostnames cannot distinguish release requests from other traffic. Both [0.174.0](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/tui/src/updates.rs) and [0.177.4](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/tui/src/updates.rs) guard startup checks. Verify actual request paths with disposable signed-in sessions and a positive control before promotion. Never record headers, tokens or bodies.
+
+The local 0.1.5 catalog enables only those Claude targets. Unraid 7.3.4 remains an untested compatibility floor. Retest there before public release.
+
+### Local candidate build
+
+The 2026-12-12 desktop build of 0.1.5 used uncommitted changes over `b878249` with `SOURCE_DATE_EPOCH=1797126084`. The sorted SHA256 manifest of tracked Cargo.toml, Cargo.lock, src, packaging and unraid files hashed to `26472e594e52399f287903dbddd5ba4a31bb70c13813f8792f3846eca719602f`. The archive SHA256 was `cb1ac1df0dcd45f27ddb26426b5e15565746a337e03e7bbe7ee6e36d2deee93d` and the plugin manifest SHA256 was `3bbd4b5d85d72564ca478514e298181dbc8e7921dabcba17dc920bbddd67d24a`. Desktop verification passed. This build was not deployed. Rebuild from a reviewed commit and record its new checksums before installing.
 
 ## Read-only preflight
 
@@ -18,7 +34,7 @@ From the directory containing those files, run the following in a root shell. Us
   umask 077
   sha256sum --check SHA256SUMS
   work=$(mktemp -d /tmp/ai-cli-preflight.XXXXXXXX)
-  tar -xJf ai-cli-manager-0.1.3-x86_64-1.txz -C "$work" ./usr/local/sbin/ai-cli-manager
+  tar -xJf ai-cli-manager-0.1.5-x86_64-1.txz -C "$work" ./usr/local/sbin/ai-cli-manager
   "$work/usr/local/sbin/ai-cli-manager" preflight --tool all --json
 )
 ```
@@ -49,23 +65,32 @@ Test the official vendor release and its unattended update controls independentl
 | Stop/start | Repeated array stop/start, admission closes, workers and descendants exit, final backup stays within 120 seconds | Pending |
 | Capacity and timing | Representative 1.2 GB+ Codex state, elapsed backup time, free space, peak RAM, full-copy reserve and disk-full failure | Pending |
 | Codex execution | Reproduce initramfs `pivot_root: Invalid argument`, verify explicit fresh-install opt-in, preserve on-request approvals | Pending |
-| Claude update policy | DISABLE_AUTOUPDATER suppresses unattended paths, manual `claude update` remains usable, active process restart status | Pending |
-| Codex update policy — release blocker | Automatic updates OFF across CLI startup, in-app update paths, installer selection metadata, and an already-running daemon. Test daemon separately and after restart. Observe network/update attempts and package selections | Pending |
+| Claude update policy | DISABLE_AUTOUPDATER suppresses unattended paths, manual `claude update` remains usable, active process restart status | Passed in isolation on 7.4.1 |
+| Codex update policy — release blocker | Automatic updates OFF across CLI startup, in-app update paths, installer selection metadata, and an already-running daemon. Test daemon separately and after restart. Observe network/update attempts and package selections | Partial, startup traffic unresolved |
 | Monitor and hooks | Verify nested file events, actual Stop and SessionEnd delivery, trust prompts, intentional logout, recovery after missing storage and shutdown during a save | Pending |
-| Version switch | Verify a live Claude session keeps its executable, the Codex launcher and helper follow the same selector, a deferred request rechecks its target and disabling automatic updates cancels it | Pending |
-| Managed updates | Approved pinned target, identical version skip, unknown/manual newer version retained, installer failure rollback, install success with persistence failure | Pending |
-| Running daemon | Report its actual version separately, never automatically replace/restart it, accurate pending restart state | Pending |
+| Version switch | Verify a live Claude session keeps its executable, the Codex launcher and helper follow the same selector, a deferred request rechecks its target and disabling automatic updates cancels it | Partial, see pilot evidence |
+| Managed updates | Approved pinned target, identical version skip, unknown/manual newer version retained, installer failure rollback, install success with persistence failure | Claude passed in isolation. Codex pending |
+| Running daemon | Report its actual version separately, never automatically replace/restart it, accurate pending restart state | Partial, live mismatch identified and daemon preserved |
 | Web security | Native authentication and CSRF with real Unraid PHP prepend/nginx, malformed requests rejected before backend actions | Pending |
 | Upgrade/uninstall | Upgrade drains work, uninstall preserves settings/state/installations, reinstall and explicit legacy export rollback work | Pending |
 | Notifications | One native warning for repeated failure, success resets deduplication, no secrets in logs/status | Pending |
 
+## Supervised updater validation
+
+Use an isolated Unraid test system with disposable homes. Never add a release to the shipped catalog just to test it. For the first test use an isolated test-support fixture and its private test catalog. Repeat against a disposable native install with a private candidate build before reviewing promotion. Keep all candidate artifacts separate from published packages.
+
+1. Compare both installer hashes to [the reviewed scripts](upstream-contracts.md). Review any drift, including the download sources and integrity checks. Verify that a changed script fails before execution.
+2. Record the CLI and daemon versions and current selection, without credentials. Disable manager automatic updates. Check Claude Doctor, Codex startup, in-app features and installer selection markers. Start with an already running, update-eligible daemon and updater. Observe at least one full scheduled check and restart in isolation. Verify no unattended download or version change. Compare process identities, not PID file existence. Recheck on a new CLI session.
+3. Exercise manual vendor commands separately. A user-requested daemon update may restart the daemon. Never run that test against a live session. Verify Update Now with manager scheduling both off and on, the 04:00 path, deferral, same version, explicit downgrade, failed validation, rollback and failed persistence. Compare launchers, bundled helpers and both recovery points.
+4. Record the OS build, architecture, versions, script digests, result, duration and a redacted description of network observations here. A configured policy or a matching version alone cannot establish suppression.
+
 ## Approve a vendor target
 
-Only after the matching tests pass, put the exact stable numeric version and `server_verified: true` into `packaging/approved-versions.json` for that tool. Recheck official installer/configuration interfaces and retain vendor integrity checks. Run all desktop checks again and review the catalog/evidence change. A version number alone isn't update-policy evidence.
+Only after the matching tests pass, put the exact stable numeric version, the reviewed installer script’s lowercase 64-character `installer_sha256` and `server_verified: true` into `packaging/approved-versions.json` for that tool. Recheck official installer/configuration interfaces and retain vendor integrity checks. Run all desktop checks again and review the catalog/evidence change. A version number alone isn't update-policy evidence.
 
 The catalog accepts a primary entry per tool and optional `additional_claude` and `additional_codex` arrays of entries. Use `latest_stable: true` for the stable channel. Confirm the version, verification evidence and channel before publishing the manager. Both channels require server verification.
 
-The current empty catalog intentionally blocks fresh installs and managed updates. Existing supported package layouts can still be adopted and persisted for supervised tests. Don't flip the verification flag to make the UI green.
+The empty Codex entry blocks fresh Codex installs and managed Codex updates. Existing supported package layouts can still be adopted and persisted for supervised tests. Don't flip the verification flag to make the UI green.
 
 ## Publish a beta
 

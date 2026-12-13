@@ -15,6 +15,10 @@ impl Fixture {
         for program in ["notify", "logger", "update_cron"] {
             self.executable(&format!("bin/{program}"), "#!/bin/sh\nexit 0\n");
         }
+        self.executable(
+            "bin/sha256sum",
+            "#!/bin/sh\nexec /usr/bin/sha256sum \"$@\"\n",
+        );
         self.executable("bin/rsync", "#!/bin/sh\nexec /usr/bin/rsync \"$@\"\n");
         self.executable("bin/bash", "#!/bin/sh\nexec /bin/bash \"$@\"\n");
         self.executable("bin/sh", "#!/bin/sh\nexec /bin/sh \"$@\"\n");
@@ -59,6 +63,10 @@ impl Fixture {
     pub fn new() -> Self {
         let directory = tempfile::tempdir_in("/tmp").expect("fixture directory");
         let fixture = Self { directory };
+        fixture.write(
+            "boot/config/plugins/ai-cli-manager/test-approved-versions.json",
+            r#"{"claude":null,"codex":null}"#,
+        );
         fixture.write(".ai-cli-manager-fixture", "ai-cli-manager-fixture-v1\n");
         fixture.write("boot/config/plugins/ai-cli-manager/settings.json", &json!({"backup_interval_minutes":15,"claude":{"enabled":true,"initialized":true,"automatic_updates":true},"codex":{"enabled":true,"initialized":true,"automatic_updates":true}}).to_string());
         fixture

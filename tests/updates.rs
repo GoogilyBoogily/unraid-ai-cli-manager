@@ -7,16 +7,40 @@ use std::{
     process::{Command, Stdio},
 };
 
+fn copy_sleep(path: &std::path::Path) {
+    // A concurrent fork can inherit an open writer and make exec fail with ETXTBSY.
+    assert!(
+        Command::new("cp")
+            .arg("/bin/sleep")
+            .arg(path)
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
 fn settings(fixture: &common::Fixture, automatic: bool) {
     fixture.write("boot/config/plugins/ai-cli-manager/settings.json", &json!({"backup_interval_minutes":15,"claude":{"enabled":true,"initialized":true,"automatic_updates":automatic},"codex":{"enabled":false,"initialized":false,"automatic_updates":true}}).to_string());
 }
-fn installer(fixture: &common::Fixture, version: &str) {
+fn approve(fixture: &common::Fixture, tool: &str, version: &str) {
+    let result = Command::new("sha256sum")
+        .arg(fixture.root().join("vendor-installer.sh"))
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    let digest = String::from_utf8(result.stdout).unwrap();
     fixture.write(
         "boot/config/plugins/ai-cli-manager/test-approved-versions.json",
-        &json!({"claude":{"version":version,"server_verified":true},"codex":null}).to_string(),
+        &json!({
+            (tool): {"version":version, "server_verified":true, "installer_sha256": &digest[..64]}
+        })
+        .to_string(),
     );
+}
+fn installer(fixture: &common::Fixture, version: &str) {
     fixture.write("vendor-installer.sh", "#!/bin/bash\nset -eu\nmkdir -p \"$HOME/.local/share/claude/versions\" \"$HOME/.local/bin\" \"$HOME/.claude\"\nprintf '#!/bin/sh\\necho \"%s (Claude Code)\"\\n' \"$1\" > \"$HOME/.local/share/claude/versions/$1\"\nchmod 700 \"$HOME/.local/share/claude/versions/$1\"\nln -s \"$HOME/.local/share/claude/versions/$1\" \"$HOME/.local/bin/claude\"\n");
     fixture.executable("bin/curl", "#!/bin/sh\nwhile [ \"$#\" -gt 0 ]; do if [ \"$1\" = '--output' ]; then cp \"$AI_CLI_MANAGER_TEST_ROOT/vendor-installer.sh\" \"$2\"; exit 0; fi; shift; done\nexit 22\n");
+    approve(fixture, "claude", version);
 }
 #[test]
 fn manual_update_works_with_automatic_updates_off_and_persists() {
@@ -129,6 +153,7 @@ fn failed_candidate_retains_selection_and_policy_and_no_update_receipt() {
     settings(&fixture, true);
     installer(&fixture, "1.1.0");
     fixture.write("vendor-installer.sh", "#!/bin/sh\nexit 17\n");
+    approve(&fixture, "claude", "1.1.0");
     let before = fs::read(fixture.root().join("root/.claude/settings.json")).unwrap();
     let job = fixture.wait(&fixture.json(&["update", "--tool", "claude"]));
     assert_eq!(job["state"], "failed");
@@ -179,10 +204,6 @@ fn successful_installation_reports_later_persistence_failure_separately() {
 }
 
 fn codex_installer(fixture: &common::Fixture, version: &str) {
-    fixture.write(
-        "boot/config/plugins/ai-cli-manager/test-approved-versions.json",
-        &json!({"claude":null,"codex":{"version":version,"server_verified":true}}).to_string(),
-    );
     fixture.write("vendor-installer.sh",r#"#!/bin/sh
 set -eu
 version=$2
@@ -200,6 +221,7 @@ mkdir -p "$HOME/.codex/packages/app-server-daemon/releases/candidate"
 printf replaced > "$HOME/.codex/packages/app-server-daemon/releases/candidate/daemon"
 "#);
     fixture.executable("bin/curl","#!/bin/sh\nwhile [ \"$#\" -gt 0 ]; do if [ \"$1\" = '--output' ]; then cp \"$AI_CLI_MANAGER_TEST_ROOT/vendor-installer.sh\" \"$2\"; exit 0; fi; shift; done\nexit 22\n");
+    approve(fixture, "codex", version);
 }
 
 #[test]
@@ -407,7 +429,7 @@ fn deferred_automatic_update_rechecks_catalog_and_obeys_disable() {
             json!({"tool":"claude","defer_while_active":true})
         ));
         let program = fixture.root().join("root/.local/share/claude/sleep");
-        fs::copy("/bin/sleep", &program).unwrap();
+        copy_sleep(&program);
         let mut session = Command::new(program).arg("20").spawn().unwrap();
         let refused = fixture.wait(&fixture.json(&["update", "--tool", "claude"]));
         assert_eq!(refused["error_code"], "sessions_active");
@@ -495,8 +517,8 @@ fn policy_selects_only_verified_stable_or_pinned_releases() {
     fixture.claude("1.0.0");
     settings(&fixture, false);
     fixture.write("boot/config/plugins/ai-cli-manager/test-approved-versions.json",&json!({
-        "claude":{"version":"1.0.0","server_verified":true,"latest_stable":true},
-        "additional_claude":[{"version":"1.10.0","server_verified":true},{"version":"1.2.0","server_verified":true},{"version":"3.0.0","server_verified":false}],"codex":null
+        "claude":{"version":"1.0.0","installer_sha256":"a".repeat(64),"server_verified":true,"latest_stable":true},
+        "additional_claude":[{"version":"1.10.0","installer_sha256":"a".repeat(64),"server_verified":true},{"version":"1.2.0","installer_sha256":"a".repeat(64),"server_verified":true},{"version":"3.0.0","installer_sha256":"a".repeat(64),"server_verified":false}],"codex":null
     }).to_string());
     for (policy, expected) in [
         (json!("latest_stable"), json!("1.0.0")),
@@ -534,6 +556,8 @@ fn external_update_during_download_keeps_its_selection() {
         .open(fixture.root().join("vendor-installer.sh"))
         .unwrap();
     writeln!(script,r#"ln -sfn ../share/claude/versions/2.0.0 "$AI_CLI_MANAGER_TEST_ROOT/root/.local/bin/claude""#).unwrap();
+    drop(script);
+    approve(&fixture, "claude", "1.1.0");
     let result = fixture.wait(&fixture.json(&["update", "--tool", "claude"]));
     assert_eq!(result["error_code"], "selection_changed", "{result}");
     assert!(
@@ -594,7 +618,7 @@ fn live_codex_helpers_match_their_release_and_daemon_survives_switch() {
     let status = || fixture.json(&["status", "--tool", "codex"])["tools"]["codex"].clone();
     let packages = fixture.root().join("root/.codex/packages");
     let helper = packages.join("standalone/current/codex-path/rg");
-    fs::copy("/bin/sleep", &helper).unwrap();
+    copy_sleep(&helper);
     let mut running = Command::new(helper).arg("60").spawn().unwrap();
     let report = status();
     assert_eq!(report["restart_required"], false, "{report}");
@@ -603,7 +627,7 @@ fn live_codex_helpers_match_their_release_and_daemon_survives_switch() {
     let daemon = packages.join("app-server-daemon/releases/old");
     fs::create_dir_all(&daemon).unwrap();
     fs::write(daemon.join("codex-package.json"), r#"{"version":"1.0.0"}"#).unwrap();
-    fs::copy("/bin/sleep", daemon.join("daemon")).unwrap();
+    copy_sleep(&daemon.join("daemon"));
     let mut process = Command::new(daemon.join("daemon"))
         .arg("60")
         .spawn()
@@ -621,6 +645,7 @@ fn live_codex_helpers_match_their_release_and_daemon_survives_switch() {
     assert!(process.try_wait().unwrap().is_none());
     let report = status();
     assert_eq!(report["versions"]["daemon"], json!(["1.0.0"]));
+    assert_eq!(report["native_update_policy"]["verified_on_server"], false);
     assert_eq!(report["versions"]["installed"], "1.1.0");
     assert_eq!(report["restart_required"], true);
     process.kill().unwrap();
@@ -739,4 +764,288 @@ fn deferred_update_survives_failed_target_resolution() {
         fixture.json(&["status", "--tool", "claude"])["tools"]["claude"]["update_deferred"],
         true
     );
+}
+
+#[test]
+fn installer_drift_is_rejected_before_execution() {
+    let fixture = common::Fixture::new();
+    fixture.mount();
+    fixture.manager_programs();
+    fixture.claude("1.0.0");
+    installer(&fixture, "1.1.0");
+    fixture.write(
+        "vendor-installer.sh",
+        "#!/bin/bash\ntouch \"$AI_CLI_MANAGER_TEST_ROOT/ran\"\n",
+    );
+    let job = fixture.wait(&fixture.json(&["update", "--tool", "claude"]));
+    assert_eq!(job["error_code"], "installer_changed", "{job}");
+    assert!(!fixture.root().join("ran").exists());
+    assert!(
+        fixture
+            .root()
+            .join("root/.local/bin/claude")
+            .canonicalize()
+            .unwrap()
+            .ends_with("1.0.0")
+    );
+}
+
+#[test]
+fn codex_daemon_policy_preserves_other_settings_and_detects_drift() {
+    let fixture = common::Fixture::new();
+    fixture.mount();
+    fixture.manager_programs();
+    codex_installer(&fixture, "1.0.0");
+    let path = "root/.codex/app-server-daemon/settings.json";
+    let mut document = json!({"remoteControlEnabled":true,"featureOverrides":{"example":false},"shutdownGraceSeconds":0,
+        "updater":{"autoUpdateEnabled":true,"updateIntervalMinutes":17,"future":"preserved"}});
+    fixture.write(path, &document.to_string());
+    fixture.write(
+        "etc/codex/requirements.toml",
+        "[feature_requirements]\ndaemon_updates = false\n",
+    );
+    let job = fixture.wait(&fixture.json(&["__internal", "initialize", "--tool", "codex"]));
+    assert_eq!(job["state"], "succeeded", "{job}");
+    document["updater"]["autoUpdateEnabled"] = json!(false);
+    let read =
+        || serde_json::from_slice::<Value>(&fs::read(fixture.root().join(path)).unwrap()).unwrap();
+    assert_eq!(read(), document);
+    let policy = || {
+        fixture.json(&["status", "--tool", "codex"])["tools"]["codex"]["native_update_policy"]
+            .clone()
+    };
+    let requirements = fs::read_to_string(fixture.root().join("etc/codex/requirements.toml"))
+        .unwrap()
+        .parse::<toml_edit::DocumentMut>()
+        .unwrap();
+    assert_eq!(
+        requirements["feature_requirements"]["daemon_updates"].as_bool(),
+        Some(false)
+    );
+    assert_eq!(
+        requirements["feature_requirements"]["in_app_updates"].as_bool(),
+        Some(false)
+    );
+    assert!(!requirements.contains_key("features"));
+    assert_eq!(policy()["configured"], true);
+    fixture.write(path, &document.to_string());
+    assert_eq!(policy()["configured"], true);
+    fixture.write(path, "{}");
+    assert_eq!(policy()["configured"], false);
+    assert_eq!(policy()["verified_on_server"], false);
+}
+
+#[test]
+fn malformed_daemon_settings_fail_before_installation() {
+    for data in [
+        r#"{"updater":null}"#,
+        r#"{"updater":{"autoUpdateEnabled":"yes"}}"#,
+        r#"{"updater":{"updateIntervalMinutes":0}}"#,
+        r#"{"shutdownGraceSeconds":301}"#,
+        r#"{"featureOverrides":{"x":1}}"#,
+    ] {
+        let fixture = common::Fixture::new();
+        fixture.mount();
+        fixture.manager_programs();
+        codex_installer(&fixture, "1.0.0");
+        let path = "root/.codex/app-server-daemon/settings.json";
+        fixture.write(path, data);
+        let job = fixture.wait(&fixture.json(&["__internal", "initialize", "--tool", "codex"]));
+        assert_eq!(job["error_code"], "invalid_settings", "{job}");
+        assert_eq!(fs::read_to_string(fixture.root().join(path)).unwrap(), data);
+        assert!(!fixture.root().join("root/.local/bin/codex").exists());
+    }
+}
+
+#[test]
+fn failed_fresh_codex_install_rolls_back_daemon_preferences() {
+    let fixture = common::Fixture::new();
+    fixture.mount();
+    fixture.manager_programs();
+    codex_installer(&fixture, "1.0.0");
+    let path = "root/.codex/app-server-daemon/settings.json";
+    fixture.write(path, "{ \"remoteControlEnabled\": false }");
+    fixture.write("vendor-installer.sh", "exit 1");
+    let job = fixture.wait(&fixture.json(&["__internal", "initialize", "--tool", "codex"]));
+    assert_eq!(job["error_code"], "installer_changed", "{job}");
+    assert_eq!(
+        fs::read_to_string(fixture.root().join(path)).unwrap(),
+        "{ \"remoteControlEnabled\": false }"
+    );
+    assert!(!fixture.root().join("etc/codex/requirements.toml").exists());
+}
+
+#[test]
+fn daemon_lock_contention_leaves_preferences_and_selection_untouched() {
+    let fixture = common::Fixture::new();
+    fixture.mount();
+    fixture.manager_programs();
+    codex_installer(&fixture, "1.0.0");
+    let directory = "root/.codex/app-server-daemon";
+    fixture.write(&format!("{directory}/settings.json"), "{}");
+    let lock = fs::File::create(fixture.root().join(directory).join("daemon.lock")).unwrap();
+    lock.lock().unwrap();
+    let init = || fixture.wait(&fixture.json(&["__internal", "initialize", "--tool", "codex"]));
+    let job = init();
+    assert_eq!(job["error_code"], "busy", "{job}");
+    assert_eq!(
+        fs::read_to_string(fixture.root().join(directory).join("settings.json")).unwrap(),
+        "{}"
+    );
+    assert!(!fixture.root().join("root/.local/bin/codex").exists());
+    drop(lock);
+    assert_eq!(init()["installation"], "succeeded");
+}
+
+#[test]
+fn installer_failure_preserves_concurrent_daemon_edits() {
+    for conflict in [false, true] {
+        let fixture = common::Fixture::new();
+        fixture.mount();
+        fixture.manager_programs();
+        codex_installer(&fixture, "1.0.0");
+        let path = "root/.codex/app-server-daemon/settings.json";
+        fixture.write(path, "{}");
+        let edit = if conflict {
+            r#"echo '{"remoteControlEnabled":true}' > "$AI_CLI_MANAGER_TEST_ROOT/root/.codex/app-server-daemon/settings.json""#
+        } else {
+            ""
+        };
+        fixture.write("vendor-installer.sh", &format!("{edit}\nexit 23\n"));
+        approve(&fixture, "codex", "1.0.0");
+        let job = fixture.wait(&fixture.json(&["__internal", "initialize", "--tool", "codex"]));
+        assert_eq!(
+            job["error_code"],
+            if conflict {
+                "rollback_failed"
+            } else {
+                "installer_failed"
+            },
+            "{job}"
+        );
+        assert_eq!(
+            fs::read_to_string(fixture.root().join(path))
+                .unwrap()
+                .trim(),
+            if conflict {
+                r#"{"remoteControlEnabled":true}"#
+            } else {
+                "{}"
+            }
+        );
+        assert!(!fixture.root().join("etc/codex/requirements.toml").exists());
+    }
+}
+
+#[test]
+fn failed_policy_receipt_restores_previous_launcher_and_settings() {
+    let fixture = common::Fixture::new();
+    fixture.mount();
+    fixture.manager_programs();
+    fixture.claude("1.0.0");
+    installer(&fixture, "1.1.0");
+    let config = fixture.root().join("root/.claude/settings.json");
+    let before = fs::read(&config).unwrap();
+    fs::create_dir_all(
+        fixture
+            .root()
+            .join("root/.ai-cli-manager/policy-claude.json"),
+    )
+    .unwrap();
+    let job = fixture.wait(&fixture.json(&["update", "--tool", "claude"]));
+    assert_eq!(job["state"], "failed", "{job}");
+    assert_eq!(job["error_code"], "io_failure", "{job}");
+    assert!(
+        fixture
+            .root()
+            .join("root/.local/share/claude/versions/1.1.0")
+            .is_file()
+    );
+    assert!(
+        fixture
+            .root()
+            .join("root/.local/bin/claude")
+            .canonicalize()
+            .unwrap()
+            .ends_with("1.0.0")
+    );
+    assert_eq!(fs::read(config).unwrap(), before);
+}
+
+#[test]
+fn ambiguous_catalog_and_invalid_digest_fail_before_download() {
+    for digest in ["a".repeat(64), "short".to_string(), "G".repeat(64)] {
+        let f = common::Fixture::new();
+        f.mount();
+        f.manager_programs();
+        f.claude("1.0.0");
+        let entry = json!({"version":"1.1.0","server_verified":true,"installer_sha256":digest});
+        let additional = if digest.starts_with('a') {
+            vec![entry.clone()]
+        } else {
+            vec![]
+        };
+        f.write(
+            "boot/config/plugins/ai-cli-manager/test-approved-versions.json",
+            &json!({"claude":entry,"additional_claude":additional}).to_string(),
+        );
+        let job = f.wait(&f.json(&["update", "--tool", "claude"]));
+        assert_eq!(job["error_code"], "invalid_catalog", "{job}");
+    }
+}
+
+#[test]
+fn malformed_catalog_keeps_local_versions_visible_and_blocks_updates() {
+    let f = common::Fixture::new();
+    f.mount();
+    f.manager_programs();
+    f.claude("1.0.0");
+    f.write(
+        "boot/config/plugins/ai-cli-manager/test-approved-versions.json",
+        "PRIVATE_INVALID",
+    );
+    let status = f.json(&["status", "--tool", "claude"]);
+    let tool = &status["tools"]["claude"];
+    assert_eq!(tool["versions"]["installed"], "1.0.0");
+    assert_eq!(tool["approved_versions"], json!([]));
+    assert_eq!(tool["native_update_policy"]["verified_on_server"], false);
+    assert!(
+        tool["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|error| error["code"] == "invalid_data")
+    );
+    assert!(!status.to_string().contains("PRIVATE_INVALID"));
+    assert_eq!(
+        f.wait(&f.json(&["update", "--tool", "claude"]))["error_code"],
+        "invalid_data"
+    );
+}
+
+#[test]
+fn shipped_pilot_catalog_distinguishes_stable_from_highest_and_blocks_codex() {
+    let fixture = common::Fixture::new();
+    fixture.mount();
+    fixture.manager_programs();
+    fixture.claude("2.1.332");
+    settings(&fixture, false);
+    fs::remove_file(
+        fixture
+            .root()
+            .join("boot/config/plugins/ai-cli-manager/test-approved-versions.json"),
+    )
+    .unwrap();
+    for (policy, expected) in [("latest_stable", "2.1.332"), ("verified_only", "2.1.346")] {
+        assert!(change_policy(
+            &fixture,
+            json!({"tool":"claude","release_policy":policy})
+        ));
+        let status = fixture.json(&["status", "--tool", "all"]);
+        let tools = &status["tools"];
+        assert_eq!(tools["claude"]["configured_version"], expected);
+        assert_eq!(tools["claude"]["vendor_approved"], true);
+        assert_eq!(tools["codex"]["approved_versions"], json!([]));
+        assert_eq!(tools["codex"]["configured_version"], Value::Null);
+    }
 }

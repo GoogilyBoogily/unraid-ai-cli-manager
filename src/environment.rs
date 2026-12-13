@@ -15,6 +15,7 @@ pub(crate) struct Environment {
 pub(crate) const REQUIRED_PROGRAMS: &[&str] = &[
     "rsync",
     "curl",
+    "sha256sum",
     "mountpoint",
     "logger",
     "notify",

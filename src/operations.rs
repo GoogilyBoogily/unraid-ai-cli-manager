@@ -20,6 +20,7 @@ use std::{
 pub(crate) struct Target {
     pub(crate) version: String,
     pub(crate) server_verified: bool,
+    installer_sha256: String,
     #[serde(default)]
     pub(crate) latest_stable: bool,
 }
@@ -54,17 +55,30 @@ fn releases(environment: &Environment, tool: Tool) -> Result<Vec<Target>> {
         Tool::Codex => (catalog.codex, catalog.additional_codex),
     };
     entries.extend(first);
-    if entries
-        .iter()
-        .any(|entry| version_numbers(&entry.version).is_none())
-    {
+    if entries.iter().any(|entry| {
+        version_numbers(&entry.version).is_none()
+            || entry.installer_sha256.len() != 64
+            || !entry
+                .installer_sha256
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    }) {
         return Err(ManagerError::Rejected(
             "invalid_catalog",
-            "approved target must have a stable numeric version",
+            "target requires a stable numeric version and lowercase installer SHA256",
         ));
     }
     entries.retain(|entry| entry.server_verified);
     entries.sort_by_key(|entry| version_numbers(&entry.version));
+    if entries
+        .windows(2)
+        .any(|pair| pair[0].version == pair[1].version)
+    {
+        return Err(ManagerError::Rejected(
+            "invalid_catalog",
+            "duplicate approved release",
+        ));
+    }
     Ok(entries)
 }
 
@@ -187,6 +201,18 @@ fn install_candidate(
         &download,
         deadline.min(Instant::now() + Duration::from_secs(65)),
     )?;
+    let digest = process::run_checked(
+        environment,
+        "sha256sum",
+        &[installer.as_os_str().to_owned()],
+        deadline,
+    )?;
+    if digest.split(u8::is_ascii_whitespace).next() != Some(target.installer_sha256.as_bytes()) {
+        return Err(ManagerError::Rejected(
+            "installer_changed",
+            "vendor installer differs from the reviewed script; check for a manager release",
+        ));
+    }
     let mut arguments = vec![installer.as_os_str().to_os_string()];
     if tool == Tool::Codex {
         arguments.push(OsString::from("--release"));
@@ -375,12 +401,10 @@ fn update(
         return Ok(OperationOutcome::unchanged(json!({"skipped":"disabled"})));
     }
     let current = tools::inspect_live(environment, tool)?;
-    let target = target(environment, tool)?
-        .filter(|target| target.server_verified)
-        .ok_or(ManagerError::Rejected(
-            "unapproved_target",
-            "no server-validated vendor target is approved for this manager release",
-        ))?;
+    let target = target(environment, tool)?.ok_or(ManagerError::Rejected(
+        "unapproved_target",
+        "no server-validated vendor target is approved for this manager release",
+    ))?;
     let installed = version_numbers(&current.version).ok_or(ManagerError::Rejected(
         "needs_attention",
         "installed version cannot be safely ordered; refusing automatic replacement",
@@ -409,21 +433,29 @@ fn update(
         clear_deferred(environment, tool)?;
     }
     let _previous = generations::capture_with_live_package(environment, tool, deadline)?;
-    let selected = install_candidate(environment, tool, &target, deadline)?;
+    let candidate = install_candidate(environment, tool, &target, deadline)?;
     if tools::inspect_live(environment, tool)? != current {
         return Err(ManagerError::Rejected(
             "selection_changed",
             "live version changed during download; retry after reviewing the installation",
         ));
     }
+    let latest = environment.settings()?;
+    if latest.tool(tool) != selected {
+        return Err(ManagerError::Rejected(
+            "target_changed",
+            "tool settings changed during download; review and retry",
+        ));
+    }
     let policy = configuration::plan_policy(environment, tool, false)?;
     if wait_for_idle && active_sessions(environment, tool)? {
         return defer_update(environment, tool, automatic, &target);
     }
+    if let Err(error) = configuration::apply_policy(environment, &policy) {
+        return Err(error.after_rollback(configuration::rollback_policy(environment, &policy)));
+    }
     let result = (|| {
-        configuration::apply_policy(environment, &policy)?;
-        tools::install_launchers(environment, tool, &selected)?;
-        tools::inspect_live(environment, tool)?;
+        tools::install_launchers(environment, tool, &candidate)?;
         configuration::record_policy(environment, tool)
     })();
     if let Err(error) = result {
@@ -431,7 +463,7 @@ fn update(
         let settings = configuration::rollback_policy(environment, &policy);
         return Err(error.after_rollback(launchers).after_rollback(settings));
     }
-    let mut outcome = persist_install(environment, tool, deadline, &selected.version);
+    let mut outcome = persist_install(environment, tool, deadline, &candidate.version);
     if let Err(error) = clear_deferred(environment, tool) {
         outcome.details["deferred_cleanup_error"] = json!(error.code());
         outcome
@@ -482,19 +514,21 @@ pub(crate) fn initialize(
     if !fresh {
         tools::inspect_live(environment, tool)?;
     }
+    let fresh_target = if fresh {
+        Some(target(environment, tool)?.ok_or(ManagerError::Rejected(
+            "unapproved_target",
+            "fresh installation needs an approved vendor target",
+        ))?)
+    } else {
+        None
+    };
     let policy = configuration::plan_policy(environment, tool, fresh && consent)?;
     let before = environment.settings()?;
     let mut migration = crate::migration::begin(environment, tool, &policy)?;
     let result: Result<OperationOutcome> = (|| {
         configuration::apply_policy(environment, &policy)?;
-        if fresh {
-            let selected = target(environment, tool)?
-                .filter(|target| target.server_verified)
-                .ok_or(ManagerError::Rejected(
-                    "unapproved_target",
-                    "fresh installation needs an approved vendor target",
-                ))?;
-            let package = install_candidate(environment, tool, &selected, deadline)?;
+        if let Some(selected) = &fresh_target {
+            let package = install_candidate(environment, tool, selected, deadline)?;
             if tools::active_tool(environment, tool)?
                 || tools::entry_exists(&environment.path(tool.launcher()))?
             {
@@ -504,7 +538,6 @@ pub(crate) fn initialize(
                 ));
             }
             tools::install_launchers(environment, tool, &package)?;
-            tools::inspect_live(environment, tool)?;
         }
         let generation = generations::capture_with_live_package(environment, tool, deadline)?;
         if let Some(transaction) = &mut migration {
@@ -520,9 +553,13 @@ pub(crate) fn initialize(
             transaction.commit(environment)?;
         }
         crate::unraid::reconcile_cron(environment)?;
-        Ok(OperationOutcome::persisted(
+        let mut outcome = OperationOutcome::persisted(
             json!({"generation_identifier":generation.manifest.generation_identifier}),
-        ))
+        );
+        if fresh {
+            outcome.installation = AttemptOutcome::Succeeded;
+        }
+        Ok(outcome)
     })();
     if let Err(error) = result {
         let rollback = (|| {

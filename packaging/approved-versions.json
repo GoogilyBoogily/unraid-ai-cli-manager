@@ -1,4 +1,17 @@
 {
-  "claude": null,
+  "claude": {
+    "version": "2.1.332",
+    "installer_sha256": "2c5506d110560bf618bbe88f678f2c2a0047c86a9c6585fc84976120b1de0b44",
+    "server_verified": true,
+    "latest_stable": true
+  },
+  "additional_claude": [
+    {
+      "version": "2.1.346",
+      "installer_sha256": "2c5506d110560bf618bbe88f678f2c2a0047c86a9c6585fc84976120b1de0b44",
+      "server_verified": true,
+      "latest_stable": false
+    }
+  ],
   "codex": null
 }

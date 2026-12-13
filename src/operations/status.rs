@@ -117,7 +117,10 @@ fn tool_status(
                 .unwrap_or("tool job failed".to_owned()),
         });
     }
-    let entries = releases(environment, tool)?;
+    let entries = releases(environment, tool).unwrap_or_else(|error| {
+        errors.push(SafeFailure::from(&error));
+        Vec::new()
+    });
     let target = configured(&entries, &setting.release_policy);
     let approved = entries
         .iter()
@@ -275,7 +278,7 @@ fn tool_status(
         "approved_versions":entries.iter().map(|entry|&entry.version).collect::<Vec<_>>(),
         "configured_version":configured_version,"update_deferred":deferred.is_some(),"deferral_reason":deferral_reason,
         "version_mismatch":configured_version.is_some() && configured_version!=installed.as_ref(),
-        "native_update_policy":{"configured":policy_current,"verified_on_server":policy_current && approved,"restart_required":policy_restart},
+        "native_update_policy":{"configured":policy_current,"verified_on_server":setting.initialized && policy_current && approved && !restart_required,"restart_required":policy_restart},
         "errors":errors,"events":events.unwrap_or_default(),"log_error":log_error,
         "job":latest.as_ref().map(|job|json!({"job_identifier":job.job_identifier,"state":job.state,"diagnostic_error":job.diagnostic_error,"refusal":job.admission_refusal().then_some(&job.error_message)}))
     });

@@ -1108,7 +1108,6 @@ fn install_prepared(
     }
     tools::protect_state(&live)?;
     tools::install_launchers(environment, tool, &manifest.package)?;
-    tools::inspect_live(environment, tool)?;
     let policy = crate::configuration::plan_policy(environment, tool, false)?;
     crate::configuration::apply_policy(environment, &policy)?;
     crate::configuration::record_policy(environment, tool)?;

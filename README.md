@@ -4,7 +4,7 @@ One Unraid plugin for root's host-native Claude Code and Codex installations. Th
 
 **Pilot build. Server validation is in progress.** Installation and adoption have been exercised on one Unraid 7.4.1 host. The package targets x86_64 Unraid 7.3.4 through major version 7. Unraid 8 and prerelease OS versions are excluded. Compatibility bounds aren't a claim that every accepted version has been tested.
 
-The approved vendor catalog is empty until real server testing passes. You can adopt an existing valid installation and exercise backup/restore during supervised validation. Fresh installs and manager updates fail with `unapproved_target` until a reviewed release includes a server-validated target. Codex updater OFF behavior blocks public release.
+The 0.1.5 pilot approves Claude Code 2.1.332 (stable) and 2.1.346 (highest verified). Review your update policy before upgrading. The next scheduled check can now install an approved Claude release. Existing Codex installations can be adopted and saved. Codex installs and managed updates remain blocked pending [startup verification](docs/server-validation.md).
 
 ## Behavior
 
@@ -27,9 +27,17 @@ Both tools also get `/usr/local/bin` convenience links. No credentials, historie
 
 The plugin reads the catalog shipped with the installed manager. **Latest stable** selects the highest server-verified release marked stable, falling back to the highest verified version if none is marked. **Highest verified version** takes the highest numeric release in the verified list. **Pin** selects one exact approved release. If that release leaves the catalog, the manager blocks installation until you choose an available release.
 
-**Update Now** and the 04:00 job skip an equal or newer installation. To return to an older configured version, close your sessions and confirm **Restore configured version**. The worker checks your selection again before proceeding. It stages the new release in RAM and retains the previous release. The approved catalog is empty in this preview.
+**Update Now** and the 04:00 job skip an equal or newer installation. To return to an older configured version, close your sessions and confirm **Restore configured version**. The worker checks your selection again before proceeding. It stages the new release in RAM and retains the previous release.
 
 Claude can switch versions for new sessions while existing processes finish on the old executable. Select **Wait for active sessions** to defer the switch. Codex waits for active CLI sessions. Its separate daemon can keep running on the previous version. The manager never closes them. The watchdog retries deferred automatic updates every minute while the array is up. Turning off automatic updates cancels the pending request. Manual requests report active sessions so you can retry when ready.
+
+The manager compares the downloaded installer script with the SHA256 recorded for the approved release before running it. If the vendor changes the script, wait for a reviewed catalog update. The vendor installer still verifies its payload. Manual terminal commands run outside this check.
+
+### Upgrading from the 0.1.3 pilot
+
+Codex may show **Needs attention** because earlier builds did not manage the daemon’s own updater. Review the live configuration and any legacy schedules before using **Initialize/Adopt** to repair policy. This sets `updater.autoUpdateEnabled` to false in `/root/.codex/app-server-daemon/settings.json` even before the first daemon start. It preserves other preferences and existing administrator restrictions. Manager scheduling remains independent. Finish active work before any manual restart. Only server-approved versions without pending restarts qualify for verified status.
+
+See the [updater evidence](docs/upstream-contracts.md) and [Herdr recovery plan](docs/herdr-integration.md). Herdr is not bundled or started.
 
 ## When state gets saved
 
@@ -62,7 +70,7 @@ If PHP isn't on PATH, set `AI_CLI_MANAGER_PHP` to its CLI executable. For a relo
 
 Fixtures use private temporary roots beneath `/tmp` and synthetic tool packages. `test-support` is required for fixture-root/program overrides. The production build rejects `AI_CLI_MANAGER_TEST_ROOT`, and the package builder checks that guard. Tests don't read or copy production CLI homes. Never package a test-support executable.
 
-`packaging/build.sh` produces `dist/ai-cli-manager-0.1.3-x86_64-1.txz`, `dist/ai-cli-manager.plg`, and `dist/SHA256SUMS`. It checks static ELF linkage, normalizes archive metadata, and embeds the package SHA256 in the manifest. Both the manifest and archive are listed in `SHA256SUMS`. CI and the draft release run the same verification script. It doesn't bundle vendor CLIs or replace system libraries. Runtime requirements are rsync, curl, mountpoint, bash/sh, logger, and Unraid's notify/update_cron helpers. JSON/TOML parsing, SQLite, locks, and time limits are handled by Rust and privately linked SQLite.
+`packaging/build.sh` produces `dist/ai-cli-manager-0.1.5-x86_64-1.txz`, `dist/ai-cli-manager.plg`, and `dist/SHA256SUMS`. It checks static ELF linkage, normalizes archive metadata, and embeds the package SHA256 in the manifest. Both the manifest and archive are listed in `SHA256SUMS`. CI and the draft release run the same verification script. It doesn't bundle vendor CLIs or replace system libraries. Runtime requirements are rsync, curl, sha256sum, mountpoint, bash/sh, logger, and Unraid's notify/update_cron helpers. JSON/TOML parsing, SQLite, locks, and time limits are handled by Rust and privately linked SQLite.
 
 Actual desktop results and review corrections are recorded in [desktop validation](docs/desktop-validation.md). Release packages retain dependency license/notice texts under `/usr/share/doc/ai-cli-manager/licenses`.
 

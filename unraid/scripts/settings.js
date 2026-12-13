@@ -199,7 +199,8 @@
         if (tool.recovery_warning) field(notices, 'Recovery warning', 'Restored a previous generation. Check recent conversations and sign in again if needed.');
         field(list, 'Last successful update', date(tool.last_successful_update));
         field(tool.restart_required ? notices : list, 'Restart required', tool.restart_required ? 'Finish active work before restarting (' + Object.keys(tool.restart_reasons).filter(key => tool.restart_reasons[key]).join(', ') + ')' : 'No');
-        field(list, 'Native update policy', tool.native_update_policy.configured ? 'Configured' : 'Check configuration');
+        field(list, 'Native update policy', !tool.native_update_policy.configured ? 'Check configuration' :
+          tool.native_update_policy.verified_on_server ? 'Verified on server' : 'Configured · verification pending');
         if (tool.errors.length) field(notices, 'Needs attention', tool.errors.map(error => `${error.code}: ${error.error}`).join('\n'));
         if (tool.job) field(list, 'Last job', `${tool.job.job_identifier}: ${tool.job.state}`);
       });

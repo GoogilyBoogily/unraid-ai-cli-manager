@@ -822,22 +822,30 @@ pub(crate) fn install_launchers(
         &environment.path(format!("/usr/local/bin/{}", tool.name())),
     )?;
     if tool == Tool::Claude {
-        return replace_link(&executable, &launcher);
+        replace_link(&executable, &launcher)?;
+    } else {
+        let release = executable
+            .parent()
+            .and_then(Path::parent)
+            .ok_or(ManagerError::Rejected(
+                "invalid_package",
+                "Codex release directory is missing",
+            ))?;
+        let current = environment.path("/root/.codex/packages/standalone/current");
+        replace_link(
+            &current.join("bin/codex-code-mode-host"),
+            &environment.path("/root/.local/bin/codex-code-mode-host"),
+        )?;
+        replace_link(&current.join("bin/codex"), &launcher)?;
+        replace_link(release, &current)?;
     }
-    let release = executable
-        .parent()
-        .and_then(Path::parent)
-        .ok_or(ManagerError::Rejected(
-            "invalid_package",
-            "Codex release directory is missing",
-        ))?;
-    let current = environment.path("/root/.codex/packages/standalone/current");
-    replace_link(
-        &current.join("bin/codex-code-mode-host"),
-        &environment.path("/root/.local/bin/codex-code-mode-host"),
-    )?;
-    replace_link(&current.join("bin/codex"), &launcher)?;
-    replace_link(release, &current)
+    if inspect_live(environment, tool)? != *selection {
+        return Err(ManagerError::Rejected(
+            "selection_changed",
+            "launcher does not select the validated release",
+        ));
+    }
+    Ok(())
 }
 
 fn replace_link(target: &Path, path: &Path) -> Result<()> {

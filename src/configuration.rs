@@ -29,6 +29,7 @@ enum PolicyFile {
     CodexRequirements,
     CodexSelection,
     DaemonSelection,
+    DaemonSettings,
 }
 impl PolicyFile {
     fn path(self, environment: &Environment) -> PathBuf {
@@ -38,6 +39,7 @@ impl PolicyFile {
             Self::CodexConfiguration => "/root/.codex/config.toml",
             Self::CodexRequirements => "/etc/codex/requirements.toml",
             Self::CodexSelection => "/root/.codex/packages/standalone/auto-update-version",
+            Self::DaemonSettings => "/root/.codex/app-server-daemon/settings.json",
             Self::DaemonSelection => "/root/.codex/packages/app-server-daemon/auto-update-version",
         })
     }
@@ -63,6 +65,63 @@ impl PolicyChange {
     }
 }
 
+fn disable_daemon_updates(before: Option<&[u8]>) -> Result<Vec<u8>> {
+    let invalid = || {
+        ManagerError::Rejected(
+            "invalid_settings",
+            "review Codex app-server-daemon/settings.json before managing automatic updates",
+        )
+    };
+    let mut document: Value = serde_json::from_slice(before.unwrap_or(b"{}"))?;
+    let settings = document.as_object_mut().ok_or_else(invalid)?;
+    if settings
+        .get("shutdownGraceSeconds")
+        .is_some_and(|v| !matches!(v.as_u64(), Some(0..=300)))
+        || settings
+            .get("remoteControlEnabled")
+            .is_some_and(|v| !v.is_boolean())
+        || settings.get("featureOverrides").is_some_and(|v| {
+            !v.as_object()
+                .is_some_and(|features| features.values().all(Value::is_boolean))
+        })
+    {
+        return Err(invalid());
+    }
+    let updater = settings
+        .entry("updater")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or_else(invalid)?;
+    if updater
+        .get("updateIntervalMinutes")
+        .is_some_and(|v| !matches!(v.as_u64(), Some(1..=4_294_967_295)))
+        || updater
+            .get("autoUpdateEnabled")
+            .is_some_and(|v| !v.is_boolean())
+    {
+        return Err(invalid());
+    }
+    if let Some(bytes) = before
+        && updater.get("autoUpdateEnabled") == Some(&Value::Bool(false))
+    {
+        return Ok(bytes.to_vec());
+    }
+    updater.insert("autoUpdateEnabled".into(), Value::Bool(false));
+    Ok(serde_json::to_vec_pretty(&document)?)
+}
+
+fn daemon_lock(environment: &Environment, changes: &[PolicyChange]) -> Result<Option<fs::File>> {
+    if !changes.iter().any(|change| {
+        matches!(change.file, PolicyFile::DaemonSettings)
+            && change.before.as_deref() != Some(&change.after)
+    }) {
+        return Ok(None);
+    }
+    let directory = environment.path("/root/.codex/app-server-daemon");
+    crate::environment::private_directory(&directory)?;
+    jobs::lock_file(&directory.join("daemon.lock")).map(Some)
+}
+
 pub(crate) fn plan_policy(
     environment: &Environment,
     tool: Tool,
@@ -71,6 +130,7 @@ pub(crate) fn plan_policy(
     let files: &[PolicyFile] = match tool {
         Tool::Claude => &[PolicyFile::ClaudeSettings],
         Tool::Codex => &[
+            PolicyFile::DaemonSettings,
             PolicyFile::CodexConfiguration,
             PolicyFile::CodexHooks,
             PolicyFile::CodexRequirements,
@@ -81,6 +141,13 @@ pub(crate) fn plan_policy(
     let mut changes = Vec::new();
     for file in files {
         let path = file.path(environment);
+        if matches!(file, PolicyFile::DaemonSettings) && path.parent().is_some_and(Path::is_symlink)
+        {
+            return Err(ManagerError::Rejected(
+                "unsafe_path",
+                "Codex daemon settings directory cannot be a link",
+            ));
+        }
         match fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.file_type().is_symlink() => {
                 return Err(ManagerError::Rejected(
@@ -99,6 +166,7 @@ pub(crate) fn plan_policy(
         }
         let before = read_optional(&path)?;
         let after = match file {
+            PolicyFile::DaemonSettings => disable_daemon_updates(before.as_deref())?,
             PolicyFile::ClaudeSettings | PolicyFile::CodexHooks => {
                 let mut document: Value = match &before {
                     Some(bytes) => serde_json::from_slice(bytes)?,
@@ -133,8 +201,21 @@ pub(crate) fn plan_policy(
                     None => "",
                 };
                 let mut document: toml_edit::DocumentMut = text.parse()?;
+                let features = if matches!(file, PolicyFile::CodexRequirements)
+                    && document.contains_key("feature_requirements")
+                {
+                    if document.contains_key("features") {
+                        return Err(ManagerError::Rejected(
+                            "invalid_settings",
+                            "Codex requirements contain two feature tables",
+                        ));
+                    }
+                    "feature_requirements"
+                } else {
+                    "features"
+                };
                 if document
-                    .get("features")
+                    .get(features)
                     .is_some_and(|item| !item.is_table_like())
                 {
                     return Err(ManagerError::Rejected(
@@ -143,7 +224,7 @@ pub(crate) fn plan_policy(
                     ));
                 }
                 document["check_for_update_on_startup"] = toml_edit::value(false);
-                document["features"]["in_app_updates"] = toml_edit::value(false);
+                document[features]["in_app_updates"] = toml_edit::value(false);
                 if matches!(file, PolicyFile::CodexConfiguration) && fresh_host_opt_in {
                     document["sandbox_mode"] = toml_edit::value("danger-full-access");
                     document["approval_policy"] = toml_edit::value("on-request");
@@ -167,10 +248,8 @@ pub(crate) fn plan_policy(
 }
 
 pub(crate) fn apply_policy(environment: &Environment, changes: &[PolicyChange]) -> Result<()> {
+    let _lock = daemon_lock(environment, changes)?;
     for change in changes {
-        if change.before.as_deref() == Some(change.after.as_slice()) {
-            continue;
-        }
         let path = change.file.path(environment);
         if read_optional(&path)? != change.before {
             return Err(ManagerError::Rejected(
@@ -178,18 +257,24 @@ pub(crate) fn apply_policy(environment: &Environment, changes: &[PolicyChange]) 
                 "configuration changed before policy application",
             ));
         }
-        write_bytes(&path, &change.after)?;
+        if change.before.as_deref() != Some(&change.after) {
+            write_bytes(&path, &change.after)?;
+        }
     }
     Ok(())
 }
 pub(crate) fn rollback_policy(environment: &Environment, changes: &[PolicyChange]) -> Result<()> {
     for change in changes.iter().rev() {
+        if change.before.as_deref() == Some(&change.after) {
+            continue;
+        }
         let path = change.file.path(environment);
         let current = read_optional(&path)?;
         if current == change.before {
             continue;
         }
-        if current.as_deref() != Some(change.after.as_slice()) {
+        let _lock = daemon_lock(environment, std::slice::from_ref(change))?;
+        if current.as_deref() != Some(change.after.as_slice()) || read_optional(&path)? != current {
             return Err(ManagerError::Rejected(
                 "policy_conflict",
                 "policy rollback would overwrite concurrent configuration edits",

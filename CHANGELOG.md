@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.5 — Claude pilot targets
+
+- Enable Claude Code 2.1.332 on the stable channel and 2.1.346 for highest verified. Check automatic update settings before upgrading. Codex stays gated.
+
+## 0.1.4 — Updater validation
+
+- Disable unattended Codex daemon updates while preserving manual commands. Existing pilots may need to review and reapply Codex policy.
+- Require the reviewed script SHA256 on catalog targets. Check the active launcher after a switch and withhold verified status during pending restarts.
+- Keep vendor releases gated on Unraid validation. Document the isolated updater results and Herdr recovery plan.
+
 ## 0.1.3 — Pilot dashboard
 
 - Show readiness, monitoring, restart status, installed versions and last saves together. Stack tools on narrow screens.
