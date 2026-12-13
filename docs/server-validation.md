@@ -22,6 +22,23 @@ The local 0.1.5 catalog enables only those Claude targets. Unraid 7.3.4 remains 
 
 The 2026-12-12 desktop build of 0.1.5 used uncommitted changes over `b878249` with `SOURCE_DATE_EPOCH=1797126084`. The sorted SHA256 manifest of tracked Cargo.toml, Cargo.lock, src, packaging and unraid files hashed to `26472e594e52399f287903dbddd5ba4a31bb70c13813f8792f3846eca719602f`. The archive SHA256 was `cb1ac1df0dcd45f27ddb26426b5e15565746a337e03e7bbe7ee6e36d2deee93d` and the plugin manifest SHA256 was `3bbd4b5d85d72564ca478514e298181dbc8e7921dabcba17dc920bbddd67d24a`. Desktop verification passed. This build was not deployed. Rebuild from a reviewed commit and record its new checksums before installing.
 
+## BadDong 0.1.5 deployment and signed-in startup
+
+On 2026-12-13 the operator deployed [33b099a](https://github.com/GoogilyBoogily/unraid-ai-cli-manager/commit/33b099af77e65bffdda4be316691c739397ccb11) over SSH on Unraid 7.4.1 x86_64. The desktop build passed 145 test executions across configurations, packaging and lint checks. [CI passed](https://github.com/GoogilyBoogily/unraid-ai-cli-manager/actions/runs/49112464958). The locally built archive SHA256 was `c9f81c298e362f3cf8def3b8cb049e516b7abcc4d719d50fb97438baabb48e01` and the manifest SHA256 was `85edfb61e0979f7364f1ca8af57915acf90a088a24f5c0ded61a0ddc413ca9e0`.
+
+The CI archive also passed its own checksum checks. It differed from the deployed build in archive permissions and the compiled manager binary. The remaining file contents matched. Use the recorded local checksums for this deployment.
+
+Plugin Manager installed the cached package and reconciled cron. The live binary matched the archive. Preflight passed. The five installed jobs in `crontab -c /etc/cron.d -l` matched the generated schedule. Manager settings, legacy schedules, CLI configuration, hooks and existing CLI process identities matched preflight. Both monitors settled. Claude selected the installed 2.1.332. Codex still reported restart required and hooks awaiting trust. No array events, live CLI upgrades or daemon restarts ran.
+
+The operator launched Codex 0.174.0 and 0.177.4 as interactive CLIs in separate mount and PID namespaces with temporary homes. Each used read-only local sign-in and package mounts. The 0.177.4 executable came from the daemon package. Both reported ChatGPT login. Only the startup check varied between runs. In-app updates and automatic daemon updates stayed off. Package selection stayed unchanged.
+
+| Fresh home per version and condition | Startup check on | Startup check off |
+| --- | --- | --- |
+| Online, about 10 seconds per run | Both wrote a fresh version cache for 0.177.4 | Neither wrote a version cache |
+| Separate offline network namespace, rejecting proxy | One api.github.com CONNECT per version | Zero api.github.com CONNECTs for either version |
+
+This resolves the earlier signed-out ambiguity for the observed startup window. The proxy counted hosts only. It did not inspect HTTPS paths. The test covers startup behavior independently of the running daemon test above. Keep the shipped Codex catalog empty until candidate review covers the remaining managed update failure paths and fresh-install sandbox consent. Recheck the live daemon after a supervised restart. Public release and array lifecycle validation remain pending.
+
 ## Read-only preflight
 
 Start on BadDong after source review. Use a reviewed commit and build it with `packaging/verify.sh`. Record the commit and both SHA256 values independently. Copy only the three files from `dist/` into a private RAM directory. Compare the checksums with the trusted build record before running anything as root. Keep the flash drive, UserScripts, CLI homes and array unchanged for this step.
@@ -66,7 +83,7 @@ Test the official vendor release and its unattended update controls independentl
 | Capacity and timing | Representative 1.2 GB+ Codex state, elapsed backup time, free space, peak RAM, full-copy reserve and disk-full failure | Pending |
 | Codex execution | Reproduce initramfs `pivot_root: Invalid argument`, verify explicit fresh-install opt-in, preserve on-request approvals | Pending |
 | Claude update policy | DISABLE_AUTOUPDATER suppresses unattended paths, manual `claude update` remains usable, active process restart status | Passed in isolation on 7.4.1 |
-| Codex update policy — release blocker | Automatic updates OFF across CLI startup, in-app update paths, installer selection metadata, and an already-running daemon. Test daemon separately and after restart. Observe network/update attempts and package selections | Partial, startup traffic unresolved |
+| Codex update policy — release blocker | Automatic updates OFF across CLI startup, in-app update paths, installer selection metadata, and an already-running daemon. Test daemon separately and after restart. Observe network/update attempts and package selections | Signed-in startup passed (host counts and cache). Live restart pending |
 | Monitor and hooks | Verify nested file events, actual Stop and SessionEnd delivery, trust prompts, intentional logout, recovery after missing storage and shutdown during a save | Pending |
 | Version switch | Verify a live Claude session keeps its executable, the Codex launcher and helper follow the same selector, a deferred request rechecks its target and disabling automatic updates cancels it | Partial, see pilot evidence |
 | Managed updates | Approved pinned target, identical version skip, unknown/manual newer version retained, installer failure rollback, install success with persistence failure | Claude passed in isolation. Codex pending |

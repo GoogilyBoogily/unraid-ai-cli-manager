@@ -39,4 +39,12 @@ Use disposable projects and accounts on an isolated host. Cover two conversation
 
 Run `bash tests/herdr-lab.sh` on a Linux desktop with Cargo, Bash, jq, bubblewrap, user namespaces and Herdr Core available. Tested with Core 0.1.23. The script builds `examples/herdr_lab.rs` and runs real Core offline with temporary state and synthetic agents. The harness supplies a private terminal map, schema 1 readiness reports and complete single-page session lists. No plugin hook invokes the example.
 
-The lab checks exact resume arguments and working directories, per-tool restart gating, unavailable storage, a missing directory, a symlink, duplicate requests, a conflicting identity and an interrupted claim. It closes one terminal deliberately, captures intent before stopping Core and checks two recovery cycles. The agents reject extra arguments and flag input. This proves launch coordination only. Real session registration, authenticated idle prompts, durable snapshots, cold boot and remote reconnection still need disposable end-to-end tests.
+The lab checks exact resume arguments and working directories, per-tool restart gating, unavailable storage, a missing directory, a symlink, duplicate requests, a conflicting identity and an interrupted claim. It closes one terminal deliberately, captures intent before stopping Core and checks two recovery cycles. The agents reject extra arguments and flag input. This proves launch coordination only. The next experiment checks the real CLI commands separately.
+
+## Authenticated desktop trial
+
+On 2026-12-13 the operator ran Core 0.1.23, Claude Code 2.1.346 and Codex CLI 0.177.3 in a disposable desktop namespace. The desktop had Codex 0.177.3 installed, distinct from the two BadDong versions. Local sign-in files and packages were read-only. The project path contained a space. Each CLI created one disposable conversation with a harmless marker. The harness retained the IDs privately and ran each resume command directly through Core, then stopped Core and repeated both launches.
+
+Both cycles produced exactly two live terminals. Core reported the expected argument arrays, original working directory and idle state. Both screens contained the marker. Claude retained one user message. Codex retained one task start and one completion. No task replay appeared. Core shutdown here affected only the disposable instance.
+
+This trial used explicit launches and the same temporary home across Core restarts. It did not test automatic ID capture, manager restoration, native OSC recovery, real root on Unraid, a cold boot or remote reconnection. Keep the synthetic controller separate until those boundaries have dedicated tests.

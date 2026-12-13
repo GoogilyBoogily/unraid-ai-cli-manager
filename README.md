@@ -4,7 +4,7 @@ One Unraid plugin for root's host-native Claude Code and Codex installations. Th
 
 **Pilot build. Server validation is in progress.** Installation and adoption have been exercised on one Unraid 7.4.1 host. The package targets x86_64 Unraid 7.3.4 through major version 7. Unraid 8 and prerelease OS versions are excluded. Compatibility bounds aren't a claim that every accepted version has been tested.
 
-The 0.1.5 pilot approves Claude Code 2.1.332 (stable) and 2.1.346 (highest verified). Review your update policy before upgrading. The next scheduled check can now install an approved Claude release. Existing Codex installations can be adopted and saved. Codex installs and managed updates remain blocked pending [startup verification](docs/server-validation.md).
+The 0.1.5 pilot approves Claude Code 2.1.332 (stable) and 2.1.346 (highest verified). Review your update policy before upgrading. The next scheduled check can now install an approved Claude release. Existing Codex installations can be adopted and saved. Codex installs and managed updates remain blocked pending [Codex candidate review](docs/server-validation.md).
 
 ## Behavior
 
