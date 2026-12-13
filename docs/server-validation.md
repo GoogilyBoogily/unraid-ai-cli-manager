@@ -18,7 +18,7 @@ From the directory containing those files, run the following in a root shell. Us
   umask 077
   sha256sum --check SHA256SUMS
   work=$(mktemp -d /tmp/ai-cli-preflight.XXXXXXXX)
-  tar -xJf ai-cli-manager-0.1.2-x86_64-1.txz -C "$work" ./usr/local/sbin/ai-cli-manager
+  tar -xJf ai-cli-manager-0.1.3-x86_64-1.txz -C "$work" ./usr/local/sbin/ai-cli-manager
   "$work/usr/local/sbin/ai-cli-manager" preflight --tool all --json
 )
 ```

@@ -17,6 +17,7 @@ rm -- "$stage/.ai-cli-manager-fixture" "$stage/fixture-error"
 install -Dm755 "$binary" "$stage/usr/local/sbin/ai-cli-manager"
 plugin="$stage/usr/local/emhttp/plugins/ai-cli-manager"
 install -Dm644 unraid/CommandLineTools.page "$plugin/CommandLineTools.page"
+sed -i "s/@VERSION@/$version/g" "$plugin/CommandLineTools.page"
 for name in actions.php request.php; do install -Dm644 "unraid/include/$name" "$plugin/include/$name"; done
 install -Dm644 unraid/scripts/settings.js "$plugin/scripts/settings.js"
 install -Dm644 assets/ai-cli-manager.svg "$plugin/images/ai-cli-manager.svg"

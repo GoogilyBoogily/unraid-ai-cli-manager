@@ -6,7 +6,7 @@
  launch="Settings/CommandLineTools" icon="terminal">
 <CHANGES>
 ### @VERSION@
-Place the dashboard under User Utilities. Prevent SQLite bookkeeping from repeatedly triggering saves and tighten live state file permissions.
+Show tool health, installed versions and save times side by side on wide screens. Collapse technical details and hide setup actions after initialization unless repairs are needed.
 Server validation is required before approving vendor targets or publishing a beta.
 </CHANGES>
 <FILE Run="/bin/bash" Method="install">

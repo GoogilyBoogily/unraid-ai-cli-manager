@@ -3,19 +3,35 @@ Title="AI CLI Manager"
 Icon="terminal"
 ---
 <div id="ai-cli-manager" data-csrf="<?=htmlspecialchars($var['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8')?>">
-<p>Keep root's Claude Code and Codex installations in RAM, with persistent state on mounted storage.</p>
-<p>Initialize/Adopt explicitly takes over a tool's legacy schedules. Installing this plugin doesn't enable either tool.</p>
-<p><strong>Desktop preview:</strong> actual Unraid and vendor update-policy validation is pending. Fresh installs and manager updates need an approved release target.</p>
 <style>
-#ai-cli-manager nav {display:flex;flex-wrap:wrap;gap:.5em;margin:1em 0}
+#ai-cli-manager {--line:color-mix(in srgb,currentColor 18%,transparent);overflow-wrap:anywhere}
+#ai-cli-manager nav,.aim-actions,.aim-health,.aim-tools {display:flex;flex-wrap:wrap;gap:.6em;align-items:center}
+#ai-cli-manager nav {margin:1em 0}
 #ai-cli-manager [aria-pressed=true] {font-weight:bold;border-bottom:3px solid currentColor}
-#ai-cli-manager fieldset {margin:1em 0;padding:1em;min-width:0}
-#ai-cli-manager label {display:inline-block;margin:.4em}
-#ai-cli-manager dl {display:grid;grid-template-columns:minmax(9em,25%) 1fr;gap:.4em}
-#ai-cli-manager dd {overflow-wrap:anywhere;margin:0}
-#ai-cli-manager [hidden] {display:none}
-#ai-cli-manager article {border-top:1px solid;padding:.7em 0;overflow-wrap:anywhere}
+#ai-cli-manager .aim-tools {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,30em),1fr));align-items:start;gap:1.2em;margin:1em 0}
+#ai-cli-manager fieldset {margin:0;padding:1.2em;min-width:0;border:1px solid var(--line);border-radius:6px}
+#ai-cli-manager legend {font-size:1.3em;font-weight:bold;padding:0 .4em}
+#ai-cli-manager label {display:inline-block;margin:.4em;max-width:calc(100% - .8em)}
+#ai-cli-manager :is(input,select,button) {box-sizing:border-box;max-width:100%;white-space:normal}
+#ai-cli-manager dl {display:grid;grid-template-columns:minmax(0,36%) minmax(0,1fr);gap:.55em 1em}
+#ai-cli-manager :is(dt,dd) {float:none;width:auto;margin:0;padding:0;text-align:left}
+#ai-cli-manager [hidden] {display:none!important}
+#ai-cli-manager article,#ai-cli-manager details {border-top:1px solid var(--line);padding:.8em 0}
+#ai-cli-manager summary {cursor:pointer;font-weight:bold}
+#ai-cli-manager .aim-pilot {border-left:3px solid #f58220;padding:.65em 1em;background:color-mix(in srgb,#f58220 9%,transparent)}
+#ai-cli-manager .aim-pilot strong {margin-right:.6em;text-transform:uppercase;letter-spacing:.08em}
+#ai-cli-manager .aim-health span {padding:.3em .75em;border-radius:1em;background:var(--line);font-weight:bold;font-size:.9em}
+#ai-cli-manager .aim-health [data-tone=good] {color:#084e39;background:#c6f4df}
+#ai-cli-manager .aim-health [data-tone=warn] {color:#703500;background:#ffe4ad}
+#ai-cli-manager .aim-health [data-tone=bad] {color:#851d22;background:#ffdbdb}
+#ai-cli-manager .aim-metrics {display:flex;flex-wrap:wrap;gap:1em 2em;margin:1.4em 0}
+#ai-cli-manager .aim-metrics strong {display:block;font-size:1.25em;font-variant-numeric:tabular-nums;margin-top:.2em}
+#ai-cli-manager .aim-actions {margin:1em 0}
+#ai-cli-manager .aim-actions button {margin:0}
+#ai-cli-manager [data-notices]:empty {display:none}
+#ai-cli-manager [data-notices] {border-left:3px solid #f58220;padding-left:.8em;white-space:pre-line}
 </style>
+<div class="aim-pilot"><strong>Pilot</strong> CLI installs and updates require an approved release. Server validation is in progress.</div>
 <nav aria-label="Manager views">
 <?php foreach (['Overview','Configuration','Storage','Diagnostics'] as $view): ?>
 <button type="button" data-view="<?=$view?>" aria-pressed="<?=$view === 'Overview' ? 'true' : 'false'?>"><?=$view?></button>
@@ -46,7 +62,9 @@ Icon="terminal"
 <button type="button" id="save-diagnostics">Save notification and log settings</button>
 </fieldset>
 </details>
+<div role="alert" data-refresh-error></div>
 <div id="manager-message" role="status" aria-live="polite"></div>
+<div class="aim-tools">
 <?php foreach (['claude' => 'Claude Code', 'codex' => 'Codex'] as $tool => $title): ?>
 <fieldset data-tool="<?=$tool?>">
 <legend><?=$title?></legend>
@@ -65,7 +83,28 @@ Icon="terminal"
 <label>Save profile <select data-profile><option value="inherit">Use default</option><option value="fast">Fast</option><option value="balanced">Balanced</option><option value="conservative">Conservative</option></select></label>
 </div>
 <div data-panel="Overview">
+<div class="aim-health"><span data-readiness>Checking status…</span><span data-monitor hidden></span><span data-restart hidden></span></div>
+<div class="aim-metrics">
+<div>Installed version<strong data-installed>—</strong></div>
+<div>Last successful save<strong data-saved>—</strong></div>
+</div>
+<dl data-notices></dl>
+<p data-adoption hidden>Initialize/Adopt takes over this tool’s legacy schedules and configures its hooks.</p>
+<?php if ($tool === 'codex'): ?>
+<label hidden><input type="checkbox" data-host-consent> For a fresh Codex installation, configure unsandboxed host execution with on-request approvals.</label>
+<?php endif; ?>
+<div class="aim-actions">
+<button type="button" data-action="initialize" hidden>Initialize/Adopt</button>
+<button type="button" data-action="restore" disabled>Restore</button>
+<button type="button" data-action="backup" disabled>Save State</button>
+<button type="button" data-action="update" disabled>Update Now</button>
+<button type="button" data-action="restore-version" hidden>Restore configured version</button>
+</div>
+<details data-technical>
+<summary>Technical details</summary>
 <dl data-status></dl>
+<p>Authenticate in an Unraid root terminal: <code><?=$tool === 'claude' ? 'claude' : 'codex login'?></code>. Keep tokens out of this page.</p>
+</details>
 <details data-sessions>
 <summary>Session metadata</summary>
 <p>Open the original directory in your terminal before resuming. Check for a running session first.</p>
@@ -87,21 +126,9 @@ Icon="terminal"
 </select></label>
 <button type="button" data-action="storage">Apply storage change</button>
 </details>
-<div data-panel="Overview">
-<?php if ($tool === 'codex'): ?>
-<label><input type="checkbox" data-host-consent> For a fresh Codex installation, configure unsandboxed host execution with on-request approvals.</label>
-<?php endif; ?>
-<p>
-<button type="button" data-action="initialize">Initialize/Adopt</button>
-<button type="button" data-action="restore">Restore</button>
-<button type="button" data-action="backup">Save State</button>
-<button type="button" data-action="update">Update Now</button>
-<button type="button" data-action="restore-version" hidden>Restore configured version</button>
-</p>
-<p>Authenticate in an Unraid root terminal: <code><?=$tool === 'claude' ? 'claude' : 'codex login'?></code>. Keep tokens out of this page.</p>
-</div>
 </fieldset>
 <?php endforeach; ?>
-<p>Disabling a tool pauses scheduled operations and preserves its files and native updater policy. Existing processes may need restarting. Running Codex daemons are never restarted here.</p>
 </div>
-<script src="/plugins/ai-cli-manager/scripts/settings.js"></script>
+<p data-panel="Configuration" hidden>Disabling a tool pauses scheduled operations and preserves its files and native updater policy. Existing processes may need restarting. Running Codex daemons are never restarted here.</p>
+</div>
+<script src="/plugins/ai-cli-manager/scripts/settings.js?v=@VERSION@"></script>

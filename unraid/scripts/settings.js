@@ -8,8 +8,11 @@
   const options = [...diagnostics.querySelectorAll('input')];
   const retention = root.querySelector('#retention-days');
   let retentionEdited = false;
+  let intervalEdited = false;
+  interval.addEventListener('change', () => { intervalEdited = true; });
   retention.addEventListener('input', () => { retentionEdited = true; });
-  let pending = false;
+  let pending = null;
+  let submitting = 0;
   let dirty = false;
   diagnostics.addEventListener('input', () => { dirty = true; });
   async function request(body) {
@@ -18,6 +21,9 @@
       headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf},
       body: JSON.stringify({...body, csrf_token: csrf})
     });
+    if (!response.headers.get('content-type')?.includes('application/json')) {
+      throw new Error('Unexpected server response. Check your Unraid sign-in and reload the page.');
+    }
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'Manager request failed');
     return result;
@@ -57,11 +63,52 @@
     offer('legacy', report.legacy, 'legacy migration backup');
     report.packages.forEach(identifier => offer('package', identifier, 'unused package'));
   }
-  async function refresh() {
-    if (pending) return;
-    pending = true;
+  function indicator(section, selector, label, tone) {
+    const badge = section.querySelector(selector);
+    badge.hidden = !label;
+    badge.textContent = label;
+    badge.dataset.tone = tone;
+  }
+  function overview(section, tool) {
+    const unavailable = tool.status_unavailable;
+    const setup = unavailable || !tool.settings.initialized;
+    const repair = tool.hook_health === 'Missing' || tool.errors.some(error =>
+      ['migration_recovery_required', 'native_update_policy_changed'].includes(error.code));
+    section.querySelector('[data-action="initialize"]').hidden = !setup && !repair;
+    section.querySelector('[data-adoption]').hidden = !setup && !repair;
+    const consent = section.querySelector('[data-host-consent]');
+    if (consent) {
+      consent.closest('label').hidden = !setup;
+      if (!setup) consent.checked = false;
+    }
+    section.querySelector('[data-installed]').textContent = unavailable ? '—' : tool.versions.installed || 'Missing';
+    section.querySelector('[data-saved]').textContent = unavailable ? '—' : date(tool.last_successful_backup);
+    const readiness = unavailable ? 'Status unavailable' : tool.readiness.replaceAll('_', ' ');
+    const tone = {ready: 'good', needs_attention: 'bad', disabled: 'neutral'}[tool.readiness] || 'warn';
+    indicator(section, '[data-readiness]', readiness.charAt(0).toUpperCase() + readiness.slice(1) +
+      (tool.operation === 'busy' ? ' · Busy' : ''), unavailable ? 'bad' : tone);
+    const monitor = tool.monitor;
+    const state = monitor?.error ? 'Error' : !monitor?.watching ? 'Inactive' : monitor.pending ? 'Save pending' : 'Watching';
+    indicator(section, '[data-monitor]', unavailable ? '' : 'Monitor · ' + state,
+      monitor?.error ? 'bad' : !monitor?.watching || monitor.pending ? 'warn' : 'good');
+    indicator(section, '[data-restart]', unavailable || tool.readiness === 'restart_required' ? '' :
+      tool.restart_required ? 'Restart required' : 'No restart needed', tool.restart_required ? 'warn' : 'neutral');
+  }
+  function refresh() {
+    if (submitting) return;
+    pending ??= loadStatus().finally(() => { pending = null; });
+    return pending;
+  }
+  async function finishSubmission(control) {
+    await pending;
+    submitting--;
+    if (!control.dataset.action) control.disabled = false;
+    await refresh();
+  }
+  async function loadStatus() {
     try {
       const status = await request({action: 'status', tool: 'all'});
+      if (submitting) return;
       if (!retentionEdited) retention.value = status.closed_session_days;
       if (!dirty) {
         for (const input of options) {
@@ -71,15 +118,19 @@
       }
       const profile = root.querySelector('[data-profile]');
       if (document.activeElement !== profile) profile.value = status.save_profile;
-      if (document.activeElement !== interval) interval.value = status.backup_interval_minutes;
+      if (!intervalEdited && document.activeElement !== interval) interval.value = status.backup_interval_minutes;
       root.querySelectorAll('fieldset[data-tool]').forEach(section => {
         const tool = status.tools[section.dataset.tool];
         const list = section.querySelector('[data-status]');
+        const notices = section.querySelector('[data-notices]');
+        notices.replaceChildren();
         list.replaceChildren();
+        overview(section, tool);
         const events = section.querySelector('[data-events]');
         events.replaceChildren();
         if (tool.status_unavailable) {
-          field(list, 'Status unavailable', tool.errors.map(error => error.error).join(' '));
+          section.querySelector('[data-action="restore-version"]').hidden = true;
+          field(notices, 'Status unavailable', tool.errors.map(error => error.error).join(' '));
           section.querySelectorAll('input, select, button').forEach(control => {
             control.disabled = control.dataset.action !== 'initialize' && !control.hasAttribute('data-host-consent');
           });
@@ -125,41 +176,43 @@
         restore.dataset.version = tool.configured_version || '';
         showUsage(section, tool.storage_usage, busy);
         field(list, 'State', tool.readiness.replaceAll('_', ' ') + ' / ' + tool.operation);
-        if (tool.session_recovered) field(list, 'Session recovery', 'A damaged index was preserved in RAM. Review it before reboot.');
-        if (tool.session_warning) field(list, 'Session metadata', 'Tracking failed. Check the index and hook input before recovery.');
+        if (tool.session_recovered) field(notices, 'Session recovery', 'A damaged index was preserved in RAM. Review it before reboot.');
+        if (tool.session_warning) field(notices, 'Session metadata', 'Tracking failed. Check the index and hook input before recovery.');
         field(list, 'Operational', tool.operational ? 'Yes' : 'No');
-        field(list, 'Authentication', {file_present: 'Credential file present, sign-in unverified', missing_or_external: 'No local credential file. Check terminal sign-in.', invalid: 'Invalid credential file', unknown: 'Unknown'}[tool.authentication]);
+        field(tool.authentication === 'file_present' ? list : notices, 'Authentication', {file_present: 'Credential file present, sign-in unverified', missing_or_external: 'No local credential file. Check terminal sign-in.', invalid: 'Invalid credential file', unknown: 'Unknown'}[tool.authentication]);
         field(list, 'Conversation state', {state_ready: 'Ready for a resume attempt', previous_generation: 'Previous recovery point', unavailable: 'Unavailable'}[tool.conversation_recovery]);
-        field(list, 'Accepting new sessions', tool.accepting_sessions ? 'Yes' : 'Wait or review status');
+        field(tool.accepting_sessions ? list : notices, 'Accepting new sessions', tool.accepting_sessions ? 'Yes' : 'Wait or review status');
         field(list, 'Installed release', tool.vendor_approved ? 'Approved' : 'Outside approved catalog');
-        if (tool.job?.refusal) field(list, 'Request declined', tool.job.refusal);
-        if (tool.log_error || tool.job?.diagnostic_error) field(list, 'Notification or log error', tool.log_error || tool.job.diagnostic_error);
-        field(list, 'Installed / cached', `${tool.versions.installed || 'Missing'} / ${tool.versions.cached || 'Missing'}`);
+        if (tool.job?.refusal) field(notices, 'Request declined', tool.job.refusal);
+        if (tool.log_error || tool.job?.diagnostic_error) field(notices, 'Notification or log error', tool.log_error || tool.job.diagnostic_error);
+        field(list, 'Cached version', tool.versions.cached || 'Missing');
         if (section.dataset.tool === 'codex') field(list, 'Running daemon', tool.versions.daemon.join(', ') || 'Not running');
         field(list, 'Configured version', tool.configured_version || 'No approved target');
-        if (tool.version_mismatch) field(list, 'Version mismatch', 'Installed version differs from the selected release.');
-        if (tool.update_deferred) field(list, 'Automatic update', tool.deferral_reason === 'busy' ? 'Queued behind another job' : 'Waiting for sessions to exit or update checks to pass');
-        field(list, 'Filesystem monitor', tool.monitor?.error || (tool.monitor?.watching ? (tool.monitor.pending ? 'Save pending' : 'Watching') : 'Inactive'));
-        field(list, 'Agent hooks', tool.hook_health === 'Awaiting trust' ? 'Review with /hooks in Codex' : tool.hook_health);
+        if (tool.version_mismatch) field(notices, 'Version mismatch', 'Installed version differs from the selected release.');
+        if (tool.update_deferred) field(notices, 'Automatic update', tool.deferral_reason === 'busy' ? 'Queued behind another job' : 'Waiting for sessions to exit or update checks to pass');
+        if (tool.monitor?.error) field(notices, 'Monitor error', tool.monitor.error);
+        field(['Missing', 'Unsupported', 'Awaiting trust'].includes(tool.hook_health) ? notices : list, 'Agent hooks', tool.hook_health === 'Awaiting trust' ? 'Review with /hooks in Codex' : tool.hook_health);
         field(list, 'Storage', tool.storage_path);
         if (Number.isFinite(tool.storage_available_bytes)) field(list, 'Available space', (tool.storage_available_bytes / 1073741824).toFixed(2) + ' GiB');
-        field(list, 'Last successful save', date(tool.last_successful_backup));
         if (tool.persistence_method) field(list, 'Last save method', tool.persistence_method === 'hardlink' ? 'Incremental with hardlinks' : 'Independent copy');
-        if (tool.last_backup_package_error) field(list, 'Package warning', 'The last save used a cached package. Check the live installation.');
-        if (tool.recovery_warning) field(list, 'Recovery warning', 'Restored a previous generation. Check recent conversations and sign in again if needed.');
+        if (tool.last_backup_package_error) field(notices, 'Package warning', 'The last save used a cached package. Check the live installation.');
+        if (tool.recovery_warning) field(notices, 'Recovery warning', 'Restored a previous generation. Check recent conversations and sign in again if needed.');
         field(list, 'Last successful update', date(tool.last_successful_update));
-        field(list, 'Restart required', tool.restart_required ? 'Finish active work before restarting (' + Object.keys(tool.restart_reasons).filter(key => tool.restart_reasons[key]).join(', ') + ')' : 'No');
+        field(tool.restart_required ? notices : list, 'Restart required', tool.restart_required ? 'Finish active work before restarting (' + Object.keys(tool.restart_reasons).filter(key => tool.restart_reasons[key]).join(', ') + ')' : 'No');
         field(list, 'Native update policy', tool.native_update_policy.configured ? 'Configured' : 'Check configuration');
-        if (tool.errors.length) field(list, 'Needs attention', tool.errors.map(error => `${error.code}: ${error.error}`).join('\n'));
+        if (tool.errors.length) field(notices, 'Needs attention', tool.errors.map(error => `${error.code}: ${error.error}`).join('\n'));
         if (tool.job) field(list, 'Last job', `${tool.job.job_identifier}: ${tool.job.state}`);
       });
-    } catch (error) { message.textContent = error.message; }
-    finally { pending = false; }
+      root.querySelector('[data-refresh-error]').textContent = '';
+    } catch (error) {
+      root.querySelector('[data-refresh-error]').textContent = 'Status refresh failed. Displayed values may be stale. ' + error.message;
+    }
   }
   root.addEventListener('change', async event => {
     const input = event.target.closest('[data-setting], [data-profile], [data-release]');
     if (!input) return;
     input.disabled = true;
+    submitting++;
     try {
       const change = input.matches('[data-release]')
         ? {release_policy: input.selectedOptions[0].dataset.pin ? {pinned: input.value} : input.value}
@@ -169,8 +222,7 @@
       await request({action: 'settings', tool: input.closest('fieldset')?.dataset.tool, ...change});
       message.textContent = 'Settings saved.';
     } catch (error) { message.textContent = error.message; }
-    finally { input.disabled = false; }
-    await refresh();
+    finally { await finishSubmission(input); }
   });
   function control(parent, label, run) {
     const button = document.createElement('button');
@@ -227,6 +279,7 @@
     const button = event.target.closest('[data-action], #save-retention, #save-interval, #save-diagnostics, #test-notification');
     if (!button) return;
     button.disabled = true;
+    submitting++;
     try {
       if (button.id === 'save-retention') {
         if (!retention.reportValidity()) return;
@@ -244,6 +297,7 @@
         message.textContent = 'Notification and log settings saved.';
       } else if (button.id === 'save-interval') {
         await request({action: 'settings', backup_interval_minutes: Number(interval.value)});
+        intervalEdited = false;
         message.textContent = 'Backup interval saved.';
       } else {
         const section = button.closest('fieldset');
@@ -275,8 +329,7 @@
         message.textContent = identifier ? `Job started: ${identifier}` : 'Request accepted.';
       }
     } catch (error) { message.textContent = error.message; }
-    finally { button.disabled = false; }
-    await refresh();
+    finally { await finishSubmission(button); }
   });
   refresh();
   const timer = setInterval(refresh, 5000);

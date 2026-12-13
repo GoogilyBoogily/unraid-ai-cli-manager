@@ -77,6 +77,9 @@ with tarfile.open(archive) as package:
     header,body=page.split('\n---\n',1)
     assert [line for line in header.splitlines() if line.startswith('Menu=')]==['Menu="Utilities"']
     assert root.attrib["launch"]=="Settings/CommandLineTools" and 'id="ai-cli-manager"' in body
+    assert f'src="/plugins/ai-cli-manager/scripts/settings.js?v={root.attrib["version"]}"' in body
+    assert '<details data-technical>' in body and 'data-action="initialize" hidden' in body
+    assert package.getmember('./usr/local/emhttp/plugins/ai-cli-manager/scripts/settings.js').size > 0
     members=package.getmembers()
     assert all(m.uid==0 and m.gid==0 and not m.issym() and not m.islnk() for m in members)
     paths={m.name.removeprefix('./') for m in members}

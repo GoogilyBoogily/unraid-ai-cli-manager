@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.3 — Pilot dashboard
+
+- Show readiness, monitoring, restart status, installed versions and last saves together. Stack tools on narrow screens.
+- Keep warnings visible when technical details are collapsed. Show Initialize/Adopt for setup and recovery.
+
 ## 0.1.2 — Unraid pilot
 
 - Show one AI CLI Manager icon under Settings → User Utilities. Open the dashboard on its own page.
