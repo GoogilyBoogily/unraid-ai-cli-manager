@@ -42,6 +42,9 @@ fn process_info(identifier: u32) -> Result<Option<(ProcessIdentity, u32)>> {
         .1
         .split_whitespace()
         .collect();
+    if matches!(fields.first(), Some(&"Z" | &"X")) {
+        return Ok(None);
+    }
     let parent =
         fields
             .get(1)

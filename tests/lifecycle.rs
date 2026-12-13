@@ -304,3 +304,107 @@ fn incomplete_migration_blocks_scheduling_and_reports_recovery() {
             .any(|error| error["code"] == "migration_recovery_required")
     );
 }
+
+#[test]
+fn lost_supervisor_blocks_maintenance_but_the_other_tool_still_saves() {
+    use std::process::Command;
+    let fixture = common::Fixture::new();
+    fixture.mount();
+    fixture.manager_programs();
+    fixture.claude("1.0.0");
+    let mut child = Command::new("/bin/true").spawn().unwrap();
+    let path = format!("/proc/{}/stat", child.id());
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let ticks = loop {
+        let stat = fs::read_to_string(&path).unwrap();
+        let fields: Vec<_> = stat
+            .rsplit_once(')')
+            .unwrap()
+            .1
+            .split_whitespace()
+            .collect();
+        if fields[0] == "Z" {
+            break fields[19].parse::<u64>().unwrap();
+        }
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(5));
+    };
+    fixture.write("run/ai-cli-manager/jobs/codex.active", "lost");
+    fixture.write(
+        "run/ai-cli-manager/jobs/lost.json",
+        &serde_json::json!({
+            "job_identifier":"lost","tool":"codex","state":"running","operation":"backup",
+            "supervisor":{"identifier":child.id(),"start_ticks":ticks},
+            "timeout_milliseconds":500,"host_execution_opt_in":false,
+            "installation":"not_attempted","persistence":"not_attempted"
+        })
+        .to_string(),
+    );
+    let blocked = fixture.command(&["backup", "--tool", "codex"]);
+    child.wait().unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&blocked.stderr).unwrap()["code"],
+        "needs_attention"
+    );
+    let result = fixture.command(&["__internal", "upgrade"]);
+    assert!(!result.status.success());
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&result.stderr).unwrap()["code"],
+        "descendants_alive"
+    );
+    assert!(
+        fixture
+            .root()
+            .join("run/ai-cli-manager/maintenance")
+            .exists()
+    );
+    assert!(
+        fixture
+            .root()
+            .join("mnt/user/appdata/claude-code/current")
+            .exists()
+    );
+    assert!(!fixture.root().join("mnt/user/appdata/codex").exists());
+    let errors: serde_json::Value = serde_json::from_slice(
+        &fs::read(
+            fixture
+                .root()
+                .join("run/ai-cli-manager/shutdown-errors.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        errors
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["tool"] == "codex" && e["supervision"]["code"] == "needs_attention")
+    );
+
+    fixture.write(
+        "boot/config/plugins/ai-cli-manager/settings.json",
+        "invalid",
+    );
+    for action in ["upgrade", "shutdown"] {
+        let failure = fixture.command(&["__internal", action]);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&failure.stderr).unwrap()["code"],
+            "descendants_alive"
+        );
+        assert!(
+            fixture
+                .root()
+                .join("run/ai-cli-manager/maintenance")
+                .exists()
+        );
+        let report = fs::read_to_string(
+            fixture
+                .root()
+                .join("run/ai-cli-manager/shutdown-errors.json"),
+        )
+        .unwrap();
+        assert!(report.contains("invalid_data") && report.contains("supervision"));
+    }
+    assert!(fixture.root().join("run/ai-cli-manager/stopping").exists());
+}

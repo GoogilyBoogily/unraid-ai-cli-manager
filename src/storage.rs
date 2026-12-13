@@ -96,19 +96,32 @@ pub(crate) fn verify_mount(environment: &Environment, path: &str, directory: &Fi
         .lines()
         .find_map(|line| line.strip_prefix("mnt_id:").map(str::trim))
         .ok_or(INVALID)?;
-    let expected = format!("/mnt/{}", mount(path));
     let mounts =
         fs::read_to_string("/proc/self/mountinfo").context("cannot inspect storage mounts")?;
-    if !mounts.lines().any(|line| {
-        let mut fields = line.split_whitespace();
-        fields.next() == Some(identifier) && fields.nth(3) == Some(expected.as_str())
-    }) {
+    if !matches_mount(&mounts, identifier, path) {
         return Err(ManagerError::Rejected(
             "storage_changed",
             "storage mount identity changed",
         ));
     }
     Ok(())
+}
+
+fn matches_mount(mounts: &str, identifier: &str, path: &str) -> bool {
+    let expected = PathBuf::from("/mnt").join(mount(path));
+    let mut mounted = false;
+    let mut pinned = false;
+    for line in mounts.lines() {
+        let mut fields = line.split_whitespace();
+        let id = fields.next();
+        let Some(point) = fields.nth(3) else { continue };
+        let point = PathBuf::from(point.replace(r"\040", " "));
+        mounted |= point == expected;
+        pinned |= id == Some(identifier)
+            && point.starts_with(&expected)
+            && Path::new(path).starts_with(point);
+    }
+    mounted && pinned
 }
 
 pub(crate) fn parent(environment: &Environment, path: &str) -> Result<File> {
@@ -134,4 +147,28 @@ pub(crate) fn parent(environment: &Environment, path: &str) -> Result<File> {
     }
     verify_mount(environment, path, &directory)?;
     Ok(directory)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::matches_mount;
+
+    #[test]
+    fn pinned_mount_must_be_on_the_selected_path_inside_a_mounted_pool() {
+        let nested = r"42 41 0:2 / /mnt/cache/agent\040state rw - zfs pool/state rw";
+        let mounts = format!(
+            "41 1 0:1 / /mnt/cache rw - zfs pool rw\n{nested}\n43 1 0:3 / /mnt/cache2 rw - zfs other rw"
+        );
+        let path = "/mnt/cache/agent state/codex";
+        assert!(matches_mount(&mounts, "41", "/mnt/cache/appdata/codex"));
+        assert!(matches_mount(&mounts, "42", path));
+        assert!(!matches_mount(nested, "42", path));
+        assert!(!matches_mount(
+            &mounts,
+            "42",
+            "/mnt/cache/agent states/codex"
+        ));
+        assert!(!matches_mount(&mounts, "43", path));
+        assert!(!matches_mount(&mounts, "44", path));
+    }
 }

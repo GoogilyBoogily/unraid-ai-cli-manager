@@ -22,6 +22,8 @@ If `current` is missing or fails validation at startup, the manager checks `prev
 
 If neither selector passes validation, the restore stops. Preserve both generations, their manifests, and the package cache before attempting repairs.
 
+Codex files ending in `.sqlite`, `.sqlite3` or `.db` must pass SQLite validation. A non-SQLite file with one of these suffixes blocks the save. Check the file's owner and format before taking action. Preserve suspected damaged databases for recovery.
+
 Format 3 records the database inventory. A missing database invalidates the saved state. Each SQLite snapshot is individually consistent. A save made while an agent is running can capture different files at different times.
 
 ## Change storage
@@ -78,5 +80,7 @@ Uninstall stops admissions, drains workers, attempts final backups within 120 se
 A failed final save leaves live hooks and cron in place. If cron refresh fails during removal, the manager attempts to restore both. Check the registered plugin, the live crontab and `/run/ai-cli-manager/shutdown-errors.json` before retrying. An unfinished maintenance stop can leave admission closed if workers are still alive. Verify every worker has drained and the package is intact before retrying through Plugin Manager. Array shutdown always takes precedence.
 
 Reinstalling retains settings. Existing initialized/enabled tools resume through normal array-start/hot-install handling. Tools never initialized remain inert. The Plugin Manager post-hook restores cron after successful registration.
+
+If a supervisor disappears, the manager attempts a final save for the other tool and reports `descendants_alive`. Treat this as an unconfirmed shutdown. Check `/run/ai-cli-manager/shutdown-errors.json` and verify remaining processes before resuming management or unmounting storage.
 
 A kernel-blocked storage writer may exceed the shutdown budget. The hook reports failure and its supervisor retains the legacy lock. Investigate storage on the actual host before allowing an unmount. Desktop process tests can't establish kernel/FUSE shutdown behavior.

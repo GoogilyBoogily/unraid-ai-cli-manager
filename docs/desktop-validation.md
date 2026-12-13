@@ -7,8 +7,8 @@ The local working tree on `feat/desktop-manager` was tested before commit. Run `
 | Check | Result |
 | --- | --- |
 | Rust format and Clippy with warnings denied | Passed for both feature sets |
-| Rust tests with test support | 109 passed |
-| Rust tests without default features | 17 passed |
+| Rust tests with test support | 111 passed |
+| Rust tests without default features | 18 passed |
 | Post-build package tests | 2 passed, including the artifact test deferred in both earlier runs |
 | PHP page and handlers, JavaScript and shell syntax | Passed |
 | Static musl archive, manifest and both checksums | Passed |
@@ -17,6 +17,10 @@ The local working tree on `feat/desktop-manager` was tested before commit. Run `
 The package test substitutes private temporary paths and mock commands. A corrupt archive never reached shutdown. Both a failed and a successful package replacement called the resume handler. Other fixtures covered read-only adoption checks, conflicting schedules, duplicate cron rollback, restore during cron failure, failed uninstall and overlapping maintenance and array stop.
 
 Independent standalone review used `claude-opus-5-5` before implementation and again after changes. A follow-up review found no confirmed defects in the revised cron rollback, preflight and maintenance admission paths. The review used source and tests. Actual Unraid event ordering, package installation, vendor behavior, authentication and session recovery still require [server validation](server-validation.md).
+
+### Post-push audit
+
+Three standalone Claude Opus 5.5 reviews (`claude-opus-5-5`) examined storage and snapshots, lifecycle and migration, and agent sessions, updates and web requests. Follow-up review covered the fixes. A synthetic Codex job with a missing supervisor reproduced a skipped Claude final save. The corrected manager saves the unaffected tool and reports uncertain worker exit. Regression tests also cover unreaped supervisors, a second shutdown error and nested mount identities. Real Unraid mount layouts and service ordering still require verification.
 
 ## Historical baseline
 

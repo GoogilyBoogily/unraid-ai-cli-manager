@@ -184,19 +184,46 @@ pub(crate) fn start(environment: &Environment) -> Result<serde_json::Value> {
     Ok(json!({"jobs":reports}))
 }
 
-fn wait_idle(environment: &Environment, deadline: Instant) -> Result<bool> {
-    loop {
-        let mut active = false;
+#[derive(Default)]
+struct Drain {
+    unknown: Vec<Tool>,
+    errors: Vec<serde_json::Value>,
+}
+
+impl Drain {
+    fn cancel(&mut self, environment: &Environment) {
         for tool in Tool::ALL {
-            active |= crate::jobs::active(environment, tool)?;
+            if !self.unknown.contains(&tool)
+                && let Err(error) = crate::jobs::cancel(environment, tool)
+            {
+                self.errors.push(serde_json::json!({"tool":tool,"cancel":crate::domain::SafeFailure::from(&error)}));
+            }
         }
-        if !active {
-            return Ok(true);
+    }
+
+    fn wait_idle(&mut self, environment: &Environment, deadline: Instant) -> bool {
+        loop {
+            let mut active = false;
+            for tool in Tool::ALL {
+                if self.unknown.contains(&tool) {
+                    continue;
+                }
+                match crate::jobs::active(environment, tool) {
+                    Ok(running) => active |= running,
+                    Err(error) => {
+                        self.unknown.push(tool);
+                        self.errors.push(serde_json::json!({"tool":tool,"supervision":crate::domain::SafeFailure::from(&error)}));
+                    }
+                }
+            }
+            if !active {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
         }
-        if Instant::now() >= deadline {
-            return Ok(false);
-        }
-        std::thread::sleep(Duration::from_millis(5));
     }
 }
 
@@ -228,11 +255,33 @@ pub(crate) fn shutdown(
             b"maintenance",
         )?;
     }
+    let mut state = Drain::default();
     let result = drain(
+        &mut state,
         environment,
         Duration::from_millis(milliseconds),
         reason == StopReason::Uninstall,
     );
+    if let Err(error) = &result {
+        state
+            .errors
+            .push(serde_json::json!({"shutdown":crate::domain::SafeFailure::from(error)}));
+        let report = crate::environment::write_json(
+            &environment.path("/run/ai-cli-manager/shutdown-errors.json"),
+            &state.errors,
+        );
+        if !state.unknown.is_empty() {
+            return Err(ManagerError::Rejected(
+                "descendants_alive",
+                if report.is_ok() {
+                    "cannot confirm worker exit after losing supervision; inspect shutdown errors before resuming"
+                } else {
+                    "cannot confirm worker exit or save shutdown diagnostics; inspect workers before resuming"
+                },
+            ));
+        }
+        report?;
+    }
     if reason != StopReason::Array
         && let Err(error) = &result
         && error.code() != "descendants_alive"
@@ -243,6 +292,7 @@ pub(crate) fn shutdown(
 }
 
 fn drain(
+    drain: &mut Drain,
     environment: &Environment,
     budget: Duration,
     uninstall: bool,
@@ -254,7 +304,6 @@ fn drain(
     use serde_json::json;
     let started = Instant::now();
     let deadline = started + budget;
-    let mut errors = Vec::new();
     let admission_deadline = started + budget / 6;
     loop {
         match jobs::lock_file(&environment.path("/run/ai-cli-manager/admission.lock")) {
@@ -263,22 +312,22 @@ fn drain(
                 std::thread::sleep(Duration::from_millis(5))
             }
             Err(error) => {
-                errors.push(json!({"admission":crate::domain::SafeFailure::from(&error)}));
+                drain
+                    .errors
+                    .push(json!({"admission":crate::domain::SafeFailure::from(&error)}));
                 break;
             }
         }
     }
-    for tool in Tool::ALL {
-        if let Err(error) = jobs::cancel(environment, tool) {
-            errors.push(json!({"tool":tool,"cancel":crate::domain::SafeFailure::from(&error)}));
-        }
-    }
+    drain.cancel(environment);
     if let Err(error) = crate::monitor::wait_stopped(environment, admission_deadline) {
-        errors.push(json!({"monitor":crate::domain::SafeFailure::from(&error)}));
+        drain
+            .errors
+            .push(json!({"monitor":crate::domain::SafeFailure::from(&error)}));
     }
     let backup_deadline = started + budget * 5 / 6;
-    if !wait_idle(environment, backup_deadline)? {
-        if !wait_idle(environment, deadline)? {
+    if !drain.wait_idle(environment, backup_deadline) {
+        if !drain.wait_idle(environment, deadline) {
             return Err(ManagerError::Rejected(
                 "descendants_alive",
                 "manager workers have not drained within the shutdown budget",
@@ -293,7 +342,10 @@ fn drain(
     let mut reports = Vec::new();
     if environment.storage_available()? {
         for tool in Tool::ALL {
-            if settings.tool(tool).enabled && settings.tool(tool).initialized {
+            if !drain.unknown.contains(&tool)
+                && settings.tool(tool).enabled
+                && settings.tool(tool).initialized
+            {
                 let remaining = backup_deadline
                     .saturating_duration_since(Instant::now())
                     .as_millis() as u64;
@@ -309,11 +361,9 @@ fn drain(
             }
         }
     }
-    if !wait_idle(environment, backup_deadline)? {
-        for tool in Tool::ALL {
-            jobs::cancel(environment, tool)?;
-        }
-        if !wait_idle(environment, deadline)? {
+    if !drain.wait_idle(environment, backup_deadline) {
+        drain.cancel(environment);
+        if !drain.wait_idle(environment, deadline) {
             return Err(ManagerError::Rejected(
                 "descendants_alive",
                 "final backup workers have not drained within the shutdown budget",
@@ -321,15 +371,18 @@ fn drain(
         }
     }
     for (tool, receipt) in reports {
+        if drain.unknown.contains(&tool) {
+            continue;
+        }
         match receipt {
-            Err(error) => {
-                errors.push(json!({"tool":tool,"error":crate::domain::SafeFailure::from(&error)}))
-            }
+            Err(error) => drain
+                .errors
+                .push(json!({"tool":tool,"error":crate::domain::SafeFailure::from(&error)})),
             Ok(_) => {
                 if let Some(record) = jobs::latest(environment, tool)?
                     && record.state != JobState::Succeeded
                 {
-                    errors.push(
+                    drain.errors.push(
                         json!({"tool":tool,"code":record.error_code,"error":record.error_message}),
                     );
                 }
@@ -338,14 +391,10 @@ fn drain(
     }
     crate::monitor::wait_stopped(environment, deadline)?;
     process::finish_children(deadline)?;
-    if !errors.is_empty() {
-        crate::environment::write_json(
-            &environment.path("/run/ai-cli-manager/shutdown-errors.json"),
-            &errors,
-        )?;
+    if !drain.errors.is_empty() {
         return Err(ManagerError::Rejected(
             "final_backup_failed",
-            "workers drained but one or more final backups failed; inspect shutdown status",
+            "one or more shutdown steps failed; inspect shutdown status",
         ));
     }
     if uninstall {
