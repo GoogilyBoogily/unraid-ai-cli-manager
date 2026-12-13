@@ -78,7 +78,24 @@ fn sqlite_snapshot_is_consistent_and_cold_restore_keeps_complete_package() {
             "PRAGMA journal_mode=WAL; CREATE TABLE state(value); INSERT INTO state VALUES(7);",
         )
         .expect("WAL data");
+    let live = fixture.root().join("root/.codex");
+    let sensitive = [
+        "auth.json",
+        "state.sqlite",
+        "state.sqlite-shm",
+        "state.sqlite-wal",
+    ];
+    for name in sensitive {
+        fs::set_permissions(live.join(name), fs::Permissions::from_mode(0o666)).unwrap();
+    }
     assert_eq!(complete(&fixture, "backup")["state"], "succeeded");
+    for name in sensitive {
+        assert_eq!(
+            fs::metadata(live.join(name)).unwrap().permissions().mode() & 0o777,
+            0o600,
+            "{name}"
+        );
+    }
     let current = fixture
         .root()
         .join("mnt/user/appdata/codex/current/root/.codex");
@@ -419,4 +436,17 @@ fn validation_does_not_create_sidecars_inside_committed_state() {
     for name in ["state.sqlite-wal", "state.sqlite-shm"] {
         assert!(!state.join(name).exists(), "{name}");
     }
+}
+
+#[test]
+fn save_refuses_to_change_a_shared_live_credential_inode() {
+    let fixture = prepared();
+    let other = fixture.root().join("other");
+    fs::hard_link(fixture.root().join("root/.codex/auth.json"), &other).unwrap();
+    let job = complete(&fixture, "backup");
+    assert_eq!(job["error_code"], "shared_permissions", "{job}");
+    assert_eq!(
+        fs::metadata(other).unwrap().permissions().mode() & 0o777,
+        0o777
+    );
 }

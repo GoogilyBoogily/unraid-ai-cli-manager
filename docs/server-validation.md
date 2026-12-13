@@ -1,6 +1,8 @@
 # Server validation and release gates
 
-Status: **NOT RUN**. Desktop fixtures don't establish any gate below. No production installation, schedule change, migration, or private state transfer was performed during desktop development.
+**Pilot in progress.** On 2026-12-12 a supervised Unraid 7.4.1 x86_64 pilot installed 0.1.0 from `6c8cffc` with both tools disabled. Startup exposed a non-executable script header in Unraid's cron helper. Version 0.1.1 from `4c8d5f4` (archive SHA256 `d2bee4b64e7610bfc8b7d98a0b9726544e8685a048e73c85d4e776a7cf656b93`) fixed registration before takeover.
+
+Claude Code 2.1.332 and Codex 0.174.0 were adopted separately. The running Codex processes remained in place. Each tool published a second generation. Both schedule copies matched the expected changes and the installed cron contained only the manager jobs for these tools. The monitor then picked up its own SQLite activity. Check that an idle Codex save settles after upgrading to 0.1.2. No array events were triggered. Reserve disruptive tests for an isolated test system.
 
 Record commit, package SHA256, Unraid version, tool versions, date, operator, result, and secret-free evidence for every gate. The intended first host is Unraid 7.3.4 x86_64. Don't infer support from a desktop Linux pass.
 
@@ -16,7 +18,7 @@ From the directory containing those files, run the following in a root shell. Us
   umask 077
   sha256sum --check SHA256SUMS
   work=$(mktemp -d /tmp/ai-cli-preflight.XXXXXXXX)
-  tar -xJf ai-cli-manager-0.1.1-x86_64-1.txz -C "$work" ./usr/local/sbin/ai-cli-manager
+  tar -xJf ai-cli-manager-0.1.2-x86_64-1.txz -C "$work" ./usr/local/sbin/ai-cli-manager
   "$work/usr/local/sbin/ai-cli-manager" preflight --tool all --json
 )
 ```
@@ -41,8 +43,8 @@ Test the official vendor release and its unattended update controls independentl
 | Gate | Required evidence | Result |
 | --- | --- | --- |
 | Cold boot | Mount guard never creates `/mnt/user` on rootfs, committed state and helpers restore offline, boot markers appear only after success | Pending |
-| Hot installation | New installation stays inert, existing settings survive reinstall, cron activates after Plugin Manager registration | Pending |
-| Independent migration | Claude then Codex adoption with live sessions, both schedule copies and generated cron, unrelated jobs preserved | Pending |
+| Hot installation | New installation stays inert, existing settings survive reinstall, cron activates after Plugin Manager registration | Partial, initial install and upgrade verified. Reinstall pending |
+| Independent migration | Claude then Codex adoption with live sessions, both schedule copies and generated cron, unrelated jobs preserved | Passed with active Codex and idle Claude. Active Claude pending |
 | Migration rollback | Interrupted phases and changed owned/unrelated schedule entries, recoverable journal and before-images | Pending |
 | Stop/start | Repeated array stop/start, admission closes, workers and descendants exit, final backup stays within 120 seconds | Pending |
 | Capacity and timing | Representative 1.2 GB+ Codex state, elapsed backup time, free space, peak RAM, full-copy reserve and disk-full failure | Pending |

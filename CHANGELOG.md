@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2 — Unraid pilot
+
+- Show one AI CLI Manager icon under Settings → User Utilities. Open the dashboard on its own page.
+- Ignore SQLite shared-memory events and WAL closes that occur during state saves. Keep watching WAL writes.
+- Protect top-level live configuration, credentials, histories and SQLite files during saves.
+
 ## 0.1.1 — Unraid pilot
 
 - Run Unraid's `update_cron` script through Bash on installation, settings changes, migration and uninstall.

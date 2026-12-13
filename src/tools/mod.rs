@@ -10,7 +10,7 @@ use std::{
     collections::HashSet,
     ffi::OsString,
     fs,
-    os::unix::fs::{MetadataExt, PermissionsExt, symlink},
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, symlink},
     path::{Component, Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -475,6 +475,36 @@ pub(crate) fn database_paths(root: &Path) -> Result<Vec<PathBuf>> {
     Ok(databases)
 }
 
+fn sensitive_file(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| {
+        ["json", "jsonl", "toml", "sqlite", "sqlite3", "db"]
+            .iter()
+            .any(|suffix| extension == *suffix)
+    })
+}
+
+fn protect_live_file(path: &Path, metadata: &fs::Metadata) -> Result<()> {
+    if !metadata.is_file() || metadata.mode() & 0o7777 == 0o600 {
+        return Ok(());
+    }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
+        .open(path)
+        .context("cannot open live state for permission repair")?;
+    let current = file
+        .metadata()
+        .context("cannot inspect live file permissions")?;
+    if current.dev() != metadata.dev() || current.ino() != metadata.ino() || current.nlink() != 1 {
+        return Err(ManagerError::Rejected(
+            "shared_permissions",
+            "cannot change permissions on a replaced or shared live file",
+        ));
+    }
+    file.set_permissions(fs::Permissions::from_mode(0o600))
+        .context("cannot protect live state")
+}
+
 pub(crate) fn capture_state(
     environment: &Environment,
     tool: Tool,
@@ -488,11 +518,19 @@ pub(crate) fn capture_state(
     let mut runtime_exclusions = Vec::new();
     let state_entries = walk_excluding(&live, Some(&root.join(spec.package)))?;
     for path in &state_entries {
-        if fs::symlink_metadata(path)
-            .context("cannot inspect runtime link")?
-            .file_type()
-            .is_symlink()
+        let metadata = fs::symlink_metadata(path).context("cannot inspect live state entry")?;
+        if path.parent() == Some(live.as_path())
+            && (sensitive_file(path)
+                || (spec.sqlite
+                    && ["-shm", "-wal", "-journal"].iter().any(|suffix| {
+                        path.as_os_str()
+                            .as_encoded_bytes()
+                            .ends_with(suffix.as_bytes())
+                    })))
         {
+            protect_live_file(path, &metadata)?;
+        }
+        if metadata.is_symlink() {
             let target = fs::read_link(path).context("cannot inspect runtime link target")?;
             if target.starts_with(environment.path("/tmp"))
                 || target.starts_with(environment.path("/run"))
@@ -516,7 +554,10 @@ pub(crate) fn capture_state(
     for relative in spec.extra_files {
         let source = root.join(relative);
         match fs::symlink_metadata(&source) {
-            Ok(_) => copy_entry(&source, &destination.join(relative))?,
+            Ok(metadata) => {
+                protect_live_file(&source, &metadata)?;
+                copy_entry(&source, &destination.join(relative))?;
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(source) => {
                 return Err(ManagerError::Io {
@@ -702,11 +743,7 @@ pub(crate) fn protect_state(root: &Path) -> Result<()> {
         if metadata.file_type().is_symlink() {
             continue;
         }
-        let sensitive = path.extension().is_some_and(|extension| {
-            ["json", "jsonl", "toml", "sqlite", "sqlite3", "db"]
-                .iter()
-                .any(|suffix| extension == *suffix)
-        });
+        let sensitive = sensitive_file(&path);
         let mode =
             if metadata.is_dir() || (!sensitive && metadata.permissions().mode() & 0o111 != 0) {
                 0o700

@@ -6,7 +6,7 @@
  launch="Settings/CommandLineTools" icon="terminal">
 <CHANGES>
 ### @VERSION@
-Serialize startup and registration cron refreshes and run the Unraid 7.4.1 cron helper through Bash.
+Place the dashboard under User Utilities. Prevent SQLite bookkeeping from repeatedly triggering saves and tighten live state file permissions.
 Server validation is required before approving vendor targets or publishing a beta.
 </CHANGES>
 <FILE Run="/bin/bash" Method="install">

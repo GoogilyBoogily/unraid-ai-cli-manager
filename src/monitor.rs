@@ -285,6 +285,9 @@ impl Watches {
             if event.wd() == self.state && excluded(tool, name) {
                 continue;
             }
+            if tool.persistence().sqlite && sqlite_bookkeeping(name, event.events()) {
+                continue;
+            }
             urgent |= event.wd() == self.launchers
                 || (event.wd() == self.state
                     && tool
@@ -312,6 +315,12 @@ impl Watches {
         }
         Ok(rebuild || !reader.is_buffer_empty())
     }
+}
+
+// Online SQLite reads can update the shared index and close a writable WAL without writing it.
+fn sqlite_bookkeeping(name: &[u8], flags: ReadFlags) -> bool {
+    !flags.intersects(ReadFlags::ISDIR | ReadFlags::QUEUE_OVERFLOW)
+        && (name.ends_with(b"-shm") || (name.ends_with(b"-wal") && flags == ReadFlags::CLOSE_WRITE))
 }
 
 fn excluded(tool: Tool, name: &[u8]) -> bool {
@@ -526,6 +535,37 @@ pub(crate) fn run(environment: &Environment) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sqlite_reads_do_not_reschedule_saves_but_real_changes_do() {
+        for flag in [ReadFlags::MODIFY, ReadFlags::CLOSE_WRITE] {
+            assert!(sqlite_bookkeeping(b"state.sqlite-shm", flag));
+        }
+        assert!(sqlite_bookkeeping(
+            b"state.sqlite-wal",
+            ReadFlags::CLOSE_WRITE
+        ));
+        for flag in [
+            ReadFlags::MODIFY,
+            ReadFlags::CREATE,
+            ReadFlags::DELETE,
+            ReadFlags::MOVED_TO,
+        ] {
+            assert!(!sqlite_bookkeeping(b"state.sqlite-wal", flag));
+        }
+        assert!(!sqlite_bookkeeping(
+            b"state.sqlite-shm",
+            ReadFlags::QUEUE_OVERFLOW
+        ));
+        assert!(!sqlite_bookkeeping(
+            b"state.sqlite-shm",
+            ReadFlags::ISDIR | ReadFlags::DELETE
+        ));
+        assert!(!sqlite_bookkeeping(
+            b"history.jsonl",
+            ReadFlags::CLOSE_WRITE
+        ));
+    }
+
     #[test]
     fn continuous_activity_and_duplicate_hooks_cannot_postpone_saves_forever() {
         let start = Instant::now();

@@ -73,6 +73,10 @@ with tempfile.TemporaryDirectory(prefix="manager-installer-",dir="/tmp") as temp
         assert result.returncode==code, result.stderr
         assert events.read_text().splitlines()==["__internal upgrade","--install-new "+str(directory/"archive"),"__internal resume"]
 with tarfile.open(archive) as package:
+    page=package.extractfile('./usr/local/emhttp/plugins/ai-cli-manager/CommandLineTools.page').read().decode()
+    header,body=page.split('\n---\n',1)
+    assert [line for line in header.splitlines() if line.startswith('Menu=')]==['Menu="Utilities"']
+    assert root.attrib["launch"]=="Settings/CommandLineTools" and 'id="ai-cli-manager"' in body
     members=package.getmembers()
     assert all(m.uid==0 and m.gid==0 and not m.issym() and not m.islnk() for m in members)
     paths={m.name.removeprefix('./') for m in members}

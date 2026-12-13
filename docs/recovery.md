@@ -22,6 +22,8 @@ If `current` is missing or fails validation at startup, the manager checks `prev
 
 If neither selector passes validation, the restore stops. Preserve both generations, their manifests, and the package cache before attempting repairs.
 
+During a save the manager tightens loose top-level state file permissions to 0600. If a file needs a permission change and shares an inode with another file, the save stops with `shared_permissions`. Check the other link before changing permissions. Files already at 0600 can remain linked.
+
 Codex files ending in `.sqlite`, `.sqlite3` or `.db` must pass SQLite validation. A non-SQLite file with one of these suffixes blocks the save. Check the file's owner and format before taking action. Preserve suspected damaged databases for recovery.
 
 Format 3 records the database inventory. A missing database invalidates the saved state. Each SQLite snapshot is individually consistent. A save made while an agent is running can capture different files at different times.

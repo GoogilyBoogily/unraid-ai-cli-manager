@@ -2,7 +2,7 @@
 
 One Unraid plugin for root's host-native Claude Code and Codex installations. The backend and its tests are Rust. PHP provides the native Settings page, and shell scripts only enter lifecycle hooks or build packages.
 
-**Desktop preview. Server validation is pending.** This repository hasn't installed or migrated anything on production. The package targets x86_64 Unraid 7.3.4 through major version 7. Unraid 8 and prerelease OS versions are excluded. Compatibility bounds aren't a claim that every accepted version has been tested.
+**Pilot build. Server validation is in progress.** Installation and adoption have been exercised on one Unraid 7.4.1 host. The package targets x86_64 Unraid 7.3.4 through major version 7. Unraid 8 and prerelease OS versions are excluded. Compatibility bounds aren't a claim that every accepted version has been tested.
 
 The approved vendor catalog is empty until real server testing passes. You can adopt an existing valid installation and exercise backup/restore during supervised validation. Fresh installs and manager updates fail with `unapproved_target` until a reviewed release includes a server-validated target. Codex updater OFF behavior blocks public release.
 
@@ -62,7 +62,7 @@ If PHP isn't on PATH, set `AI_CLI_MANAGER_PHP` to its CLI executable. For a relo
 
 Fixtures use private temporary roots beneath `/tmp` and synthetic tool packages. `test-support` is required for fixture-root/program overrides. The production build rejects `AI_CLI_MANAGER_TEST_ROOT`, and the package builder checks that guard. Tests don't read or copy production CLI homes. Never package a test-support executable.
 
-`packaging/build.sh` produces `dist/ai-cli-manager-0.1.1-x86_64-1.txz`, `dist/ai-cli-manager.plg`, and `dist/SHA256SUMS`. It checks static ELF linkage, normalizes archive metadata, and embeds the package SHA256 in the manifest. Both the manifest and archive are listed in `SHA256SUMS`. CI and the draft release run the same verification script. It doesn't bundle vendor CLIs or replace system libraries. Runtime requirements are rsync, curl, mountpoint, bash/sh, logger, and Unraid's notify/update_cron helpers. JSON/TOML parsing, SQLite, locks, and time limits are handled by Rust and privately linked SQLite.
+`packaging/build.sh` produces `dist/ai-cli-manager-0.1.2-x86_64-1.txz`, `dist/ai-cli-manager.plg`, and `dist/SHA256SUMS`. It checks static ELF linkage, normalizes archive metadata, and embeds the package SHA256 in the manifest. Both the manifest and archive are listed in `SHA256SUMS`. CI and the draft release run the same verification script. It doesn't bundle vendor CLIs or replace system libraries. Runtime requirements are rsync, curl, mountpoint, bash/sh, logger, and Unraid's notify/update_cron helpers. JSON/TOML parsing, SQLite, locks, and time limits are handled by Rust and privately linked SQLite.
 
 Actual desktop results and review corrections are recorded in [desktop validation](docs/desktop-validation.md). Release packages retain dependency license/notice texts under `/usr/share/doc/ai-cli-manager/licenses`.
 
@@ -70,7 +70,7 @@ Actual desktop results and review corrections are recorded in [desktop validatio
 
 First review the pushed source and [server validation gates](docs/server-validation.md) on the server. Don't install a desktop artifact as if it had passed those gates.
 
-After supervised validation and a reviewed beta release, install the published raw `ai-cli-manager.plg` URL through Unraid Plugins > Install Plugin. The release's root manifest must reference its immutable release package and checksum. Open Settings > AI CLI Manager, then follow [migration](docs/migration.md) for an existing UserScripts setup. The Plugin Manager post-hook reconciles cron after registration, and array start/settings changes reconcile it again.
+After supervised validation and a reviewed beta release, install the published raw `ai-cli-manager.plg` URL through Unraid Plugins > Install Plugin. The release's root manifest must reference its immutable release package and checksum. Open Settings > User Utilities > AI CLI Manager, then follow [migration](docs/migration.md) for an existing UserScripts setup. The Plugin Manager post-hook reconciles cron after registration, and array start/settings changes reconcile it again.
 
 Authenticate in a root terminal using `claude` or `codex login`. The settings page never asks for tokens. Existing credentials and user configuration are retained. Fresh Codex installs leave execution policy alone unless you explicitly select unsandboxed host execution with on-request approvals. The documented initramfs sandbox limitation still needs testing on Unraid.
 

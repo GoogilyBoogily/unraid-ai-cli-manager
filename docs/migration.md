@@ -13,7 +13,7 @@ Run the [read-only preflight](server-validation.md#read-only-preflight) first. T
 
 ## Adopt one tool
 
-Open Settings > AI CLI Manager and choose Initialize/Adopt for Claude Code or Codex. Adoption is independent per tool. The other tool's jobs remain unchanged until you adopt it separately.
+Open Settings > User Utilities > AI CLI Manager and choose Initialize/Adopt for Claude Code or Codex. Adoption is independent per tool. The other tool's jobs remain unchanged until you adopt it separately.
 
 The manager waits for its legacy lock, verifies reviewed scripts/wrappers and the restore marker, and refuses queued legacy processes. It journals owned schedule entries on flash and stores configuration before-images in protected appdata. It adopts already-restored RAM state and doesn't restore over active sessions.
 
