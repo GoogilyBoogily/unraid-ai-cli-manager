@@ -4,13 +4,30 @@ use crate::{
     environment::{Environment, write_bytes},
     process,
 };
-use std::{
-    ffi::OsString,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
+
+fn cron_lock(environment: &Environment, deadline: Instant) -> Result<std::fs::File> {
+    let path = environment.path("/run/ai-cli-manager/cron.lock");
+    let until = deadline.min(Instant::now() + Duration::from_secs(6));
+    loop {
+        match crate::jobs::lock_file(&path) {
+            Err(error) if error.code() == "busy" && Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            result => return result,
+        }
+    }
+}
+
+fn refresh_cron(environment: &Environment, deadline: Instant) -> Result<()> {
+    // Unraid 7.4.1 ships update_cron with a malformed Bash shebang.
+    let script = environment.program("update_cron")?;
+    process::run_checked(environment, "bash", &[script.into_os_string()], deadline)?;
+    Ok(())
+}
 
 pub(crate) fn reconcile_cron(environment: &Environment) -> Result<()> {
-    let _cron = crate::jobs::lock_file(&environment.path("/run/ai-cli-manager/cron.lock"))?;
+    let _cron = cron_lock(environment, Instant::now() + Duration::from_secs(6))?;
     let settings = environment.settings()?;
     let mut cron = String::from("# ai-cli-manager: generated from manager settings\n");
     for tool in Tool::ALL {
@@ -44,12 +61,7 @@ pub(crate) fn reconcile_cron(environment: &Environment) -> Result<()> {
         .path("/var/log/plugins/ai-cli-manager.plg")
         .exists()
     {
-        process::run_checked(
-            environment,
-            "update_cron",
-            &Vec::<OsString>::new(),
-            Instant::now() + Duration::from_secs(5),
-        )?;
+        refresh_cron(environment, Instant::now() + Duration::from_secs(5))?;
     }
     Ok(())
 }
@@ -406,13 +418,13 @@ fn drain(
                 changes.extend(crate::hooks::removal(environment, tool)?);
             }
         }
-        let _cron = jobs::lock_file(&environment.path("/run/ai-cli-manager/cron.lock"))?;
+        let _cron = cron_lock(environment, deadline)?;
         let schedule = environment.path("/boot/config/plugins/ai-cli-manager/schedule.cron");
         let previous = read_optional(&schedule)?.unwrap_or_default();
         let result = (|| {
             crate::configuration::apply_policy(environment, &changes)?;
             write_bytes(&schedule, b"# ai-cli-manager uninstalled\n")?;
-            process::run_checked(environment, "update_cron", &[], deadline)?;
+            refresh_cron(environment, deadline)?;
             Ok(())
         })();
         if let Err(error) = result {

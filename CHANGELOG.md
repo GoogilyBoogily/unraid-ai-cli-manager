@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1 — Unraid pilot
+
+- Run Unraid's `update_cron` script through Bash on installation, settings changes, migration and uninstall.
+- Wait for overlapping startup and registration cron refreshes within a bounded deadline.
+
 ## 0.1.0 — desktop preview
 
 - Rust backend and Rust fixture tests for persistence, updates, migration, concurrency, and lifecycle handling.

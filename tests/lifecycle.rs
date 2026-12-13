@@ -408,3 +408,48 @@ fn lost_supervisor_blocks_maintenance_but_the_other_tool_still_saves() {
     }
     assert!(fixture.root().join("run/ai-cli-manager/stopping").exists());
 }
+
+#[test]
+fn registration_waits_for_cron_and_runs_the_unraid_bash_script() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = common::Fixture::new();
+    fixture.manager_programs();
+    fixture.executable(
+        "bin/update_cron",
+        r#"#/bin/bash
+[[ -n "$BASH_VERSION" ]] || exit 1
+echo refreshed >> "$AI_CLI_MANAGER_TEST_ROOT/cron-refreshes"
+sleep 0.25
+"#,
+    );
+    let args = [
+        "__internal",
+        "plugin-hook",
+        "plugin",
+        "install",
+        "ai-cli-manager.plg",
+        "",
+    ];
+    thread::scope(|scope| {
+        let first = scope.spawn(|| fixture.json(&args));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !fixture.root().join("cron-refreshes").exists() {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(fixture.json(&args)["reconciled"], true);
+        assert_eq!(first.join().unwrap()["reconciled"], true);
+    });
+    assert_eq!(
+        fs::read_to_string(fixture.root().join("cron-refreshes")).unwrap(),
+        "refreshed\nrefreshed\n"
+    );
+    fs::set_permissions(
+        fixture.root().join("bin/update_cron"),
+        fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    let out = fixture.command(&args);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("missing_dependency"));
+}

@@ -6,7 +6,7 @@
  launch="Settings/CommandLineTools" icon="terminal">
 <CHANGES>
 ### @VERSION@
-Desktop preview: Rust backend, immutable persistence, explicit per-tool migration, tracked jobs, and native settings.
+Serialize startup and registration cron refreshes and run the Unraid 7.4.1 cron helper through Bash.
 Server validation is required before approving vendor targets or publishing a beta.
 </CHANGES>
 <FILE Run="/bin/bash" Method="install">
