@@ -129,7 +129,7 @@ fn status_reports_real_cached_version_and_safe_failure() {
     assert_eq!(status["tools"]["claude"]["versions"]["installed"], "2.0.1");
     assert_eq!(status["tools"]["claude"]["versions"]["cached"], "2.0.1");
     assert!(status["tools"]["claude"]["last_successful_backup"].is_number());
-    assert_eq!(status["tools"]["claude"]["readiness"], "needs_attention"); // Not in approved catalog.
+    assert_eq!(status["tools"]["claude"]["readiness"], "needs_attention"); // The fixture lacks native update suppression.
     assert!(!status.to_string().contains("NEVER-STATUS-THIS"));
 }
 
@@ -152,7 +152,7 @@ fn notifications_deduplicate_failures_and_reset_after_success() {
         let deadline = Instant::now() + Duration::from_secs(2);
         while !fixture
             .root()
-            .join("run/ai-cli-manager/notification-claude.json")
+            .join("run/ai-cli-manager/notification-claude-save.json")
             .exists()
         {
             assert!(Instant::now() < deadline);
@@ -178,7 +178,7 @@ fn notifications_deduplicate_failures_and_reset_after_success() {
             &fs::read(
                 fixture
                     .root()
-                    .join("run/ai-cli-manager/notification-claude.json"),
+                    .join("run/ai-cli-manager/notification-claude-save.json"),
             )
             .unwrap(),
         )

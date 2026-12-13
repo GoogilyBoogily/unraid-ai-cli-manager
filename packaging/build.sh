@@ -5,7 +5,7 @@ version=$(sed -n 's/^version = "\([0-9][0-9.]*\)"$/\1/p' Cargo.toml | head -n1)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Invalid package version' >&2; exit 1; }
 for program in cargo install tar xz sha256sum readelf python3; do command -v "$program" >/dev/null || { echo "Missing build tool: $program" >&2; exit 1; }; done
 cargo build --locked --release --no-default-features --target x86_64-unknown-linux-musl --bin ai-cli-manager
-binary=target/x86_64-unknown-linux-musl/release/ai-cli-manager
+binary=${CARGO_TARGET_DIR:-target}/x86_64-unknown-linux-musl/release/ai-cli-manager
 if readelf -l "$binary" | grep -q 'INTERP' || readelf -d "$binary" | grep -q 'NEEDED'; then echo 'Release binary must be fully static' >&2; exit 1; fi
 mkdir -p dist
 stage=$(mktemp -d)
@@ -48,6 +48,7 @@ archive = pathlib.Path('dist') / name
 checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
 template = pathlib.Path('packaging/ai-cli-manager.plg.in').read_text()
 pathlib.Path('dist/ai-cli-manager.plg').write_text(template.replace('@VERSION@', version).replace('@SHA256@', checksum))
-pathlib.Path('dist/SHA256SUMS').write_text(f'{checksum}  {name}\n')
+manifest = pathlib.Path('dist/ai-cli-manager.plg')
+pathlib.Path('dist/SHA256SUMS').write_text(f'{checksum}  {name}\n{hashlib.sha256(manifest.read_bytes()).hexdigest()}  {manifest.name}\n')
 PY
 printf 'Built dist/%s and dist/ai-cli-manager.plg\n' "$package"

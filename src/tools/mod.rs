@@ -1,8 +1,10 @@
+mod persistence;
 use crate::{
     domain::{Context, ManagerError, Result, Tool},
     environment::{Environment, private_directory},
     process, sqlite,
 };
+pub(crate) use persistence::AgentPersistence;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -10,7 +12,7 @@ use std::{
     fs,
     os::unix::fs::{MetadataExt, PermissionsExt, symlink},
     path::{Component, Path, PathBuf},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,12 +22,19 @@ pub(crate) struct PackageSelection {
 }
 
 pub(crate) fn walk(root: &Path) -> Result<Vec<PathBuf>> {
+    walk_excluding(root, None)
+}
+
+pub(crate) fn walk_excluding(root: &Path, excluded: Option<&Path>) -> Result<Vec<PathBuf>> {
     let mut paths = Vec::new();
     let mut pending = vec![root.to_owned()];
     while let Some(directory) = pending.pop() {
         for entry in fs::read_dir(directory).context("cannot enumerate managed state")? {
             let entry = entry.context("cannot inspect managed directory entry")?;
             let path = entry.path();
+            if Some(path.as_path()) == excluded {
+                continue;
+            }
             let metadata = fs::symlink_metadata(&path).context("cannot inspect managed file")?;
             if metadata.is_dir() {
                 pending.push(path.clone());
@@ -47,15 +56,53 @@ fn executable(path: &Path) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn probe_version(
+    environment: &Environment,
+    home: &Path,
+    selection: &PackageSelection,
+    deadline: Instant,
+) -> Result<()> {
+    let isolated_home =
+        tempfile::tempdir_in(environment.path("/root")).context("cannot isolate version check")?;
+    let output = process::run_path(
+        environment,
+        &home.join(&selection.relative_executable),
+        &[OsString::from("--version")],
+        deadline.min(Instant::now() + Duration::from_secs(10)),
+        None,
+        Some(isolated_home.path()),
+    )?;
+    if !output.success
+        || !std::str::from_utf8(&output.stdout)
+            .map_err(|_| ManagerError::Rejected("invalid_package", "version output is not UTF-8"))?
+            .split_whitespace()
+            .any(|part| part == selection.version)
+    {
+        return Err(ManagerError::Rejected(
+            "invalid_package",
+            "candidate executable did not validate its requested version",
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn entry_exists(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(source) => Err(ManagerError::Io {
+            context: "cannot inspect managed path",
+            source,
+        }),
+    }
+}
+
 pub(crate) fn inspect_live(environment: &Environment, tool: Tool) -> Result<PackageSelection> {
     inspect_root(&environment.path("/root"), tool)
 }
 
 pub(crate) fn inspect_root(root: &Path, tool: Tool) -> Result<PackageSelection> {
-    let live = root.join(match tool {
-        Tool::Claude => ".claude",
-        Tool::Codex => ".codex",
-    });
+    let live = root.join(tool.persistence().state);
     if !fs::symlink_metadata(&live)
         .context("live source is missing")?
         .is_dir()
@@ -124,14 +171,21 @@ pub(crate) fn validate_payload(
     tool: Tool,
     selection: &PackageSelection,
 ) -> Result<()> {
-    let configuration_paths: &[&str] = match tool {
-        Tool::Claude => &[
-            ".claude/settings.json",
-            ".claude.json",
-            ".claude/.credentials.json",
-        ],
-        Tool::Codex => &[".codex/config.toml", ".codex/auth.json"],
-    };
+    validate_state(root, live_root, tool)?;
+    validate_package(root, tool, selection)
+}
+
+pub(crate) fn validate_state(root: &Path, live_root: &Path, tool: Tool) -> Result<()> {
+    if !fs::symlink_metadata(root.join(tool.persistence().state))
+        .context("state directory is missing")?
+        .is_dir()
+    {
+        return Err(ManagerError::Rejected(
+            "missing_source",
+            "expected a real state directory",
+        ));
+    }
+    let configuration_paths = tool.persistence().configuration;
     for relative in configuration_paths {
         let path = root.join(relative);
         let metadata = match fs::symlink_metadata(&path) {
@@ -148,7 +202,7 @@ pub(crate) fn validate_payload(
             let target =
                 fs::read_link(&path).context("cannot inspect external configuration link")?;
             let target = if target.is_absolute() {
-                if target.starts_with(live_root.join(tool.live().trim_start_matches("/root/"))) {
+                if target.starts_with(live_root.join(tool.persistence().state)) {
                     root.join(
                         target
                             .strip_prefix(live_root)
@@ -187,6 +241,27 @@ pub(crate) fn validate_payload(
             let _: serde_json::Value = serde_json::from_str(&contents)?;
         }
     }
+    Ok(())
+}
+
+pub(crate) fn validate_package(
+    root: &Path,
+    tool: Tool,
+    selection: &PackageSelection,
+) -> Result<()> {
+    let mut directory = root.to_owned();
+    for part in Path::new(tool.persistence().package).iter() {
+        directory.push(part);
+        if !fs::symlink_metadata(&directory)
+            .context("package directory is missing")?
+            .is_dir()
+        {
+            return Err(ManagerError::Rejected(
+                "invalid_package",
+                "package directory must be local",
+            ));
+        }
+    }
     if selection.relative_executable.is_absolute()
         || selection
             .relative_executable
@@ -205,6 +280,16 @@ pub(crate) fn validate_payload(
     let package_root = package_root
         .canonicalize()
         .context("package releases are missing")?;
+    if !package_root.starts_with(
+        directory
+            .canonicalize()
+            .context("cannot resolve package tree")?,
+    ) {
+        return Err(ManagerError::Rejected(
+            "invalid_package",
+            "releases escape the package tree",
+        ));
+    }
     let binary = root
         .join(&selection.relative_executable)
         .canonicalize()
@@ -213,6 +298,15 @@ pub(crate) fn validate_payload(
         return Err(ManagerError::Rejected(
             "invalid_package",
             "package selection escapes managed releases",
+        ));
+    }
+    if (tool == Tool::Claude
+        && binary.file_name() != Some(std::ffi::OsStr::new(&selection.version)))
+        || (tool == Tool::Codex && !binary.ends_with("bin/codex"))
+    {
+        return Err(ManagerError::Rejected(
+            "invalid_package",
+            "executable does not match the package selection",
         ));
     }
     executable(&binary)?;
@@ -264,7 +358,10 @@ pub(crate) fn validate_payload(
             executable(&release.join(server))?;
         }
     }
-    for path in walk(&package_root)? {
+    let tree = directory
+        .canonicalize()
+        .context("cannot resolve selected package")?;
+    for path in walk(&tree)? {
         if fs::symlink_metadata(&path)
             .context("cannot inspect package link")?
             .file_type()
@@ -272,7 +369,11 @@ pub(crate) fn validate_payload(
             && !path
                 .canonicalize()
                 .context("package has a broken link")?
-                .starts_with(&package_root)
+                .starts_with(if path.starts_with(&package_root) {
+                    &package_root
+                } else {
+                    &tree
+                })
         {
             return Err(ManagerError::Rejected(
                 "invalid_package",
@@ -295,11 +396,29 @@ pub(crate) fn transfer(
     excludes: &[&str],
     deadline: Instant,
 ) -> Result<()> {
+    transfer_with_basis(environment, source, destination, excludes, None, deadline)
+}
+
+fn transfer_with_basis(
+    environment: &Environment,
+    source: &Path,
+    destination: &Path,
+    excludes: &[&str],
+    basis: Option<&Path>,
+    deadline: Instant,
+) -> Result<()> {
     private_directory(destination)?;
     let mut arguments: Vec<OsString> = ["-a", "--no-devices", "--no-specials"]
         .iter()
         .map(OsString::from)
         .collect();
+    if let Some(previous) = basis {
+        arguments.push("--checksum".into());
+        arguments.push("--chmod=Du=rwx,Dgo=,Fu=rwX,Fgo=".into());
+        let mut option = OsString::from("--link-dest=");
+        option.push(previous);
+        arguments.push(option);
+    }
     arguments.extend(
         excludes
             .iter()
@@ -356,23 +475,25 @@ pub(crate) fn database_paths(root: &Path) -> Result<Vec<PathBuf>> {
     Ok(databases)
 }
 
-pub(crate) fn capture(
+pub(crate) fn capture_state(
     environment: &Environment,
     tool: Tool,
     destination: &Path,
+    basis: Option<&Path>,
     deadline: Instant,
-) -> Result<PackageSelection> {
-    let selection = inspect_live(environment, tool)?;
+) -> Result<()> {
+    let spec = tool.persistence();
     let root = environment.path("/root");
-    let live = environment.path(tool.live());
+    let live = root.join(spec.state);
     let mut runtime_exclusions = Vec::new();
-    for path in walk(&live)? {
-        if fs::symlink_metadata(&path)
+    let state_entries = walk_excluding(&live, Some(&root.join(spec.package)))?;
+    for path in &state_entries {
+        if fs::symlink_metadata(path)
             .context("cannot inspect runtime link")?
             .file_type()
             .is_symlink()
         {
-            let target = fs::read_link(&path).context("cannot inspect runtime link target")?;
+            let target = fs::read_link(path).context("cannot inspect runtime link target")?;
             if target.starts_with(environment.path("/tmp"))
                 || target.starts_with(environment.path("/run"))
                 || (environment.fixture
@@ -384,135 +505,136 @@ pub(crate) fn capture(
             }
         }
     }
-    match tool {
-        Tool::Claude => {
-            let mut exclusions = vec![
-                "/shell-snapshots/",
-                "/session-env/",
-                "/cache/",
-                "/downloads/",
-                "/paste-cache/",
-                "*.pid",
-                "*.sock",
-                "*.lock",
-                "*.lock.d",
-            ];
-            exclusions.extend(runtime_exclusions.iter().map(String::as_str));
-            transfer(
-                environment,
-                &root.join(".claude"),
-                &destination.join(".claude"),
-                &exclusions,
-                deadline,
-            )?;
-            let configuration = root.join(".claude.json");
-            if fs::symlink_metadata(&configuration).is_ok() {
-                copy_entry(&configuration, &destination.join(".claude.json"))?;
+    let mut exclusions = runtime_exclusions;
+    exclusions.push(format!("/{}", crate::sessions::FILE));
+    exclusions.push(format!("/{}*", crate::sessions::TEMP_PREFIX));
+    if let Ok(relative) = Path::new(spec.package).strip_prefix(spec.state) {
+        exclusions.push(exclude_path(relative)?);
+    }
+    exclusions.extend(spec.exclusions.iter().map(|value| value.to_string()));
+    exclusions.extend(["*.pid", "*.sock", "*.lock", "*.lock.d"].map(String::from));
+    for relative in spec.extra_files {
+        let source = root.join(relative);
+        match fs::symlink_metadata(&source) {
+            Ok(_) => copy_entry(&source, &destination.join(relative))?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(source) => {
+                return Err(ManagerError::Io {
+                    context: "cannot inspect extra state file",
+                    source,
+                });
             }
-            transfer(
-                environment,
-                &root.join(".local/share/claude/versions"),
-                &destination.join(".local/share/claude/versions"),
-                &[],
-                deadline,
-            )?;
         }
-        Tool::Codex => {
-            let databases = database_paths(&root.join(".codex"))?;
-            let mut exclusions: Vec<String> = [
-                "/log/",
-                "/tmp/",
-                "/.tmp/",
+    }
+    let databases = if spec.sqlite {
+        database_paths(&live)?
+    } else {
+        Vec::new()
+    };
+    if spec.sqlite {
+        exclusions.extend(
+            [
                 "*.sqlite",
                 "*.sqlite3",
                 "*.db",
                 "*-wal",
                 "*-shm",
                 "*-journal",
-                "*.pid",
-                "*.sock",
-                "*.lock",
-                "*.lock.d",
-                "install.lock",
-                "install.lock.d",
             ]
+            .map(String::from),
+        );
+        for database in &databases {
+            exclusions.push(exclude_path(
+                database.strip_prefix(&live).expect("database is rooted"),
+            )?);
+        }
+    }
+    transfer_with_basis(
+        environment,
+        &live,
+        &destination.join(spec.state),
+        &exclusions.iter().map(String::as_str).collect::<Vec<_>>(),
+        basis,
+        deadline,
+    )?;
+    crate::sessions::snapshot(environment, tool, destination)?;
+    if spec.sqlite {
+        if database_paths(&live)? != databases {
+            return Err(ManagerError::Rejected(
+                "database_set_changed",
+                "database inventory changed during backup; retry with a stable inventory",
+            ));
+        }
+        for source in &databases {
+            let relative = source
+                .strip_prefix(&root)
+                .expect("database within live root");
+            let target = destination.join(relative);
+            if entry_exists(&target)? {
+                return Err(ManagerError::Rejected(
+                    "database_overlap",
+                    "database already exists in staging",
+                ));
+            }
+            sqlite::backup_database(source, &target, deadline)?;
+        }
+        let expected: Vec<_> = databases
             .iter()
-            .map(|value| (*value).to_owned())
+            .map(|path| path.strip_prefix(&root).expect("database root").to_owned())
             .collect();
-            exclusions.extend(runtime_exclusions);
-            for database in &databases {
-                exclusions.push(exclude_path(
-                    database
-                        .strip_prefix(root.join(".codex"))
-                        .expect("database is rooted"),
-                )?);
-            }
-            transfer(
-                environment,
-                &root.join(".codex"),
-                &destination.join(".codex"),
-                &exclusions.iter().map(String::as_str).collect::<Vec<_>>(),
-                deadline,
-            )?;
-            if database_paths(&root.join(".codex"))? != databases {
-                return Err(ManagerError::Rejected(
-                    "database_set_changed",
-                    "database inventory changed during backup; retry with a stable inventory",
-                ));
-            }
-            for source in &databases {
-                let relative = source
-                    .strip_prefix(&root)
-                    .expect("database within live root");
-                sqlite::backup_database(source, &destination.join(relative), deadline)?;
-            }
-            let expected: Vec<_> = databases
-                .iter()
-                .map(|path| path.strip_prefix(&root).expect("database root").to_owned())
-                .collect();
-            let captured: Vec<_> = database_paths(&destination.join(".codex"))?
-                .iter()
-                .map(|path| {
-                    path.strip_prefix(destination)
-                        .expect("snapshot database root")
-                        .to_owned()
+        let captured: Vec<_> = database_paths(&destination.join(spec.state))?
+            .iter()
+            .map(|path| {
+                path.strip_prefix(destination)
+                    .expect("snapshot database root")
+                    .to_owned()
+            })
+            .collect();
+        if database_paths(&live)? != databases || expected != captured {
+            return Err(ManagerError::Rejected(
+                "database_set_changed",
+                "database inventory changed during backup; retry with a stable inventory",
+            ));
+        }
+        for path in state_entries {
+            if path.is_symlink()
+                && path.extension().is_some_and(|extension| {
+                    ["sqlite", "sqlite3", "db"]
+                        .iter()
+                        .any(|suffix| extension == *suffix)
                 })
-                .collect();
-            if database_paths(&root.join(".codex"))? != databases || expected != captured {
-                return Err(ManagerError::Rejected(
-                    "database_set_changed",
-                    "database inventory changed during backup; retry with a stable inventory",
-                ));
-            }
-            for path in walk(&root.join(".codex"))? {
-                if path.is_symlink()
-                    && path.extension().is_some_and(|extension| {
-                        ["sqlite", "sqlite3", "db"]
-                            .iter()
-                            .any(|suffix| extension == *suffix)
-                    })
-                {
-                    let relative = path
-                        .strip_prefix(root.join(".codex"))
-                        .expect("live database link");
-                    let excluded = exclude_path(relative)?;
-                    if !exclusions.contains(&excluded) {
-                        copy_entry(&path, &destination.join(".codex").join(relative))?;
-                    }
+            {
+                let relative = path.strip_prefix(&live).expect("live database link");
+                let excluded = exclude_path(relative)?;
+                if !exclusions.contains(&excluded) {
+                    copy_entry(&path, &destination.join(spec.state).join(relative))?;
                 }
             }
         }
     }
-    normalize_package_links(&root, destination, tool)?;
     protect_state(destination)?;
-    validate_payload(destination, &root, tool, &selection)?;
-    if inspect_live(environment, tool)? != selection {
-        return Err(ManagerError::Rejected(
-            "package_changed",
-            "package selection changed during backup",
-        ));
-    }
-    Ok(selection)
+    validate_state(destination, &root, tool)
+}
+
+pub(crate) fn copy_package(
+    environment: &Environment,
+    tool: Tool,
+    source: &Path,
+    destination: &Path,
+    selection: &PackageSelection,
+    deadline: Instant,
+) -> Result<()> {
+    let relative = tool.persistence().package;
+    transfer(
+        environment,
+        &source.join(relative),
+        &destination.join(relative),
+        &[],
+        deadline,
+    )?;
+    normalize_package_links(source, destination, tool)?;
+    protect_state(destination)?;
+    validate_package(destination, tool, selection)
 }
 
 fn relative_link(parent: &Path, target: &Path) -> PathBuf {
@@ -534,10 +656,10 @@ fn relative_link(parent: &Path, target: &Path) -> PathBuf {
 }
 
 fn normalize_package_links(source_root: &Path, destination: &Path, tool: Tool) -> Result<()> {
-    let relative = match tool {
-        Tool::Claude => ".local/share/claude/versions",
-        Tool::Codex => ".codex/packages",
-    };
+    let relative = tool.persistence().package;
+    let canonical_source = source_root
+        .canonicalize()
+        .context("cannot resolve package source")?;
     let source_package = source_root
         .join(relative)
         .canonicalize()
@@ -560,9 +682,10 @@ fn normalize_package_links(source_root: &Path, destination: &Path, tool: Tool) -
                 "package source link escapes its package tree",
             ));
         }
-        let staged_target = destination.join(selected.strip_prefix(source_root).map_err(|_| {
-            ManagerError::Rejected("invalid_package", "package target is outside live root")
-        })?);
+        let staged_target =
+            destination.join(selected.strip_prefix(&canonical_source).map_err(|_| {
+                ManagerError::Rejected("invalid_package", "package target is outside live root")
+            })?);
         fs::remove_file(&path).context("cannot normalize staged package link")?;
         symlink(
             relative_link(path.parent().expect("link parent"), &staged_target),
@@ -590,6 +713,15 @@ pub(crate) fn protect_state(root: &Path) -> Result<()> {
             } else {
                 0o600
             };
+        if metadata.mode() & 0o7777 == mode {
+            continue;
+        }
+        if metadata.is_file() && metadata.nlink() > 1 {
+            return Err(ManagerError::Rejected(
+                "shared_permissions",
+                "cannot change permissions on a shared state file",
+            ));
+        }
         fs::set_permissions(path, fs::Permissions::from_mode(mode))
             .context("cannot protect sensitive state")?;
     }
@@ -644,50 +776,37 @@ pub(crate) fn install_launchers(
         selection,
     )?;
     private_directory(&environment.path("/root/.local/bin"))?;
-    if tool == Tool::Codex {
-        let release = environment
-            .path("/root")
-            .join(&selection.relative_executable)
-            .parent()
-            .and_then(Path::parent)
-            .ok_or(ManagerError::Rejected(
-                "invalid_package",
-                "Codex release directory is missing",
-            ))?
-            .to_owned();
-        replace_link(
-            &release,
-            &environment.path("/root/.codex/packages/standalone/current"),
-        )?;
-        replace_link(
-            &release.join("bin/codex-code-mode-host"),
-            &environment.path("/root/.local/bin/codex-code-mode-host"),
-        )?;
+    let launcher = environment.path(tool.launcher());
+    let executable = environment
+        .path("/root")
+        .join(&selection.relative_executable);
+    replace_link(
+        &launcher,
+        &environment.path(format!("/usr/local/bin/{}", tool.name())),
+    )?;
+    if tool == Tool::Claude {
+        return replace_link(&executable, &launcher);
     }
-    for path in [
-        environment.path(tool.launcher()),
-        environment.path(format!("/usr/local/bin/{}", tool.name())),
-    ] {
-        fs::create_dir_all(path.parent().expect("launcher parent"))
-            .context("cannot create launcher directory")?;
-        let temporary = tempfile::Builder::new()
-            .prefix(".launcher-")
-            .tempdir_in(path.parent().expect("launcher parent"))
-            .context("cannot stage launcher")?;
-        let staged = temporary.path().join("link");
-        symlink(
-            environment
-                .path("/root")
-                .join(&selection.relative_executable),
-            &staged,
-        )
-        .context("cannot stage launcher selection")?;
-        fs::rename(staged, path).context("cannot select tool launcher")?;
-    }
-    Ok(())
+    let release = executable
+        .parent()
+        .and_then(Path::parent)
+        .ok_or(ManagerError::Rejected(
+            "invalid_package",
+            "Codex release directory is missing",
+        ))?;
+    let current = environment.path("/root/.codex/packages/standalone/current");
+    replace_link(
+        &current.join("bin/codex-code-mode-host"),
+        &environment.path("/root/.local/bin/codex-code-mode-host"),
+    )?;
+    replace_link(&current.join("bin/codex"), &launcher)?;
+    replace_link(release, &current)
 }
 
 fn replace_link(target: &Path, path: &Path) -> Result<()> {
+    if fs::read_link(path).is_ok_and(|existing| existing == target) {
+        return Ok(());
+    }
     let parent = path
         .parent()
         .ok_or(ManagerError::Rejected("unsafe_path", "link has no parent"))?;

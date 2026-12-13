@@ -117,6 +117,13 @@ fn unknown_legacy_source_refuses_takeover_before_schedule_changes() {
 #[test]
 fn failed_cron_takeover_rolls_back_only_owned_entries_and_live_policy() {
     let fixture = prepared();
+    let cron = fixture
+        .root()
+        .join("boot/config/plugins/user.scripts/customSchedule.cron");
+    let mut contents = fs::read_to_string(&cron).unwrap();
+    let duplicate = contents.lines().nth(1).unwrap().to_owned();
+    contents.push_str(&format!("{duplicate}\n"));
+    fs::write(&cron, &contents).unwrap();
     let original = fs::read(
         fixture
             .root()
@@ -126,6 +133,7 @@ fn failed_cron_takeover_rolls_back_only_owned_entries_and_live_policy() {
     fixture.executable("bin/update_cron","#!/bin/sh\nif [ ! -e \"$AI_CLI_MANAGER_TEST_ROOT/failed-once\" ]; then touch \"$AI_CLI_MANAGER_TEST_ROOT/failed-once\"; exit 1; fi\n");
     let job = fixture.wait(&fixture.json(&["__internal", "initialize", "--tool", "claude"]));
     assert_eq!(job["state"], "failed", "{job}");
+    assert_eq!(fs::read_to_string(&cron).unwrap(), contents);
     let after: Value = serde_json::from_slice(
         &fs::read(
             fixture
@@ -336,4 +344,130 @@ fn codex_takeover_preserves_an_already_committed_claude_takeover() {
             .join("mnt/user/appdata/codex/legacy-migration-backup/.codex/old.txt")
             .exists()
     );
+}
+
+#[test]
+fn legacy_cleanup_requires_a_matching_takeover_and_rechecks_unknown_entries() {
+    let fixture = prepared();
+    let job = fixture.wait(&fixture.json(&["__internal", "initialize", "--tool", "claude"]));
+    assert_eq!(job["state"], "succeeded", "{job}");
+    let report = fixture.wait(&fixture.json(&["__internal", "usage", "--tool", "claude"]));
+    let policy = report["result"]["details"]["legacy"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{report}"));
+    let cleanup = || {
+        fixture.wait(&fixture.json(&[
+            "__internal",
+            "cleanup",
+            "--tool",
+            "claude",
+            "--kind",
+            "legacy",
+            "--identifier",
+            policy,
+            "--confirm",
+        ]))
+    };
+    let backup = fixture
+        .root()
+        .join("mnt/user/appdata/claude-code/legacy-migration-backup");
+    fs::write(backup.join("unrelated"), "keep").unwrap();
+    assert_eq!(cleanup()["state"], "failed");
+    fs::rename(backup.join("unrelated"), fixture.root().join("unrelated")).unwrap();
+    assert_eq!(cleanup()["state"], "succeeded");
+    assert!(!backup.exists());
+    assert!(
+        fixture
+            .root()
+            .join("boot/config/claude-code/claude-persist.sh")
+            .is_file()
+    );
+}
+
+#[test]
+fn preflight_is_read_only_and_does_not_execute_the_live_package() {
+    let fixture = prepared();
+    for name in ["mountpoint", "curl"] {
+        fixture.executable(&format!("bin/{name}"), "#!/bin/sh\nexit 1\n");
+    }
+    fixture.executable(
+        "root/.local/share/claude/versions/1.0.0",
+        "#!/bin/sh\ntouch \"$AI_CLI_MANAGER_TEST_ROOT/executed\"\nexit 1\n",
+    );
+    fixture.write(
+        "root/.claude/settings.json",
+        r#"{"sensitive":"never-print-this"}"#,
+    );
+    let snapshot = || {
+        [
+            "root/.claude/settings.json",
+            "boot/config/plugins/user.scripts/schedule.json",
+            "tmp/user.scripts/schedule.json",
+            "boot/config/plugins/user.scripts/customSchedule.cron",
+        ]
+        .map(|file| fs::read(fixture.root().join(file)).unwrap())
+    };
+    let before = snapshot();
+    let report = fixture.json(&["preflight", "--tool", "claude", "--json"]);
+    assert_eq!(report["checks_passed"], true, "{report}");
+    assert_eq!(report["tools"]["claude"]["legacy"], "matched");
+    assert!(
+        report["tools"]["claude"]["required_bytes"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+    assert!(!report.to_string().contains("never-print-this"));
+    assert_eq!(before, snapshot());
+    for path in [
+        "run/ai-cli-manager",
+        "executed",
+        "mnt/user/appdata/claude-code/generations",
+        "mnt/user/appdata/claude-code/legacy-migration-backup",
+    ] {
+        assert!(!fixture.root().join(path).exists(), "{path}");
+    }
+}
+
+#[test]
+fn inconsistent_legacy_inputs_block_preflight_and_takeover() {
+    for issue in [
+        "missing_source",
+        "different_id",
+        "foreign_command",
+        "wrong_frequency",
+    ] {
+        let fixture = prepared();
+        let cron = fixture
+            .root()
+            .join("boot/config/plugins/user.scripts/customSchedule.cron");
+        match issue {
+            "missing_source" => fs::rename(fixture.root().join("boot/config/claude-code/claude-persist.sh"),fixture.root().join("moved")).unwrap(),
+            "foreign_command" => fs::write(&cron, "*/15 * * * * other /boot/config/plugins/user.scripts/scripts/claude-code-backup/script; echo changed\n").unwrap(),
+            _ => {
+                let file = fixture.root().join("tmp/user.scripts/schedule.json");
+                let mut entries: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+                let entry=&mut entries["/boot/config/plugins/user.scripts/scripts/claude-code-backup/script"];
+                if issue=="different_id" {entry["id"]=json!("changed")} else {entry["frequency"]=json!("start")}
+                fs::write(file,entries.to_string()).unwrap();
+            }
+        }
+        let before = fs::read(&cron).unwrap();
+        let output = fixture.command(&["preflight", "--tool", "claude", "--json"]);
+        assert!(!output.status.success());
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            report["tools"]["claude"]["error_code"], "legacy_mismatch",
+            "{issue} {report}"
+        );
+        let job = fixture.wait(&fixture.json(&["__internal", "initialize", "--tool", "claude"]));
+        assert_eq!(job["error_code"], "legacy_mismatch", "{issue} {job}");
+        assert_eq!(before, fs::read(&cron).unwrap());
+        assert!(
+            !fixture
+                .root()
+                .join("mnt/user/appdata/claude-code/current")
+                .exists()
+        );
+    }
 }

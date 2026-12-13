@@ -67,6 +67,29 @@ fn process_info(identifier: u32) -> Result<Option<(ProcessIdentity, u32)>> {
     )))
 }
 
+pub(crate) fn agent_ancestor(
+    environment: &Environment,
+    tool: crate::domain::Tool,
+) -> Result<Option<ProcessIdentity>> {
+    let prefix = environment
+        .path("/root")
+        .join(crate::tools::AgentPersistence::persistence(tool).package);
+    let mut pid = std::process::id();
+    for _ in 0..12 {
+        let Some((identity, parent)) = process_info(pid)? else {
+            break;
+        };
+        if fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|path| path.starts_with(&prefix)) {
+            return Ok(Some(identity));
+        }
+        if parent <= 1 {
+            break;
+        }
+        pid = parent;
+    }
+    Ok(None)
+}
+
 pub(crate) fn identity(identifier: u32) -> Result<ProcessIdentity> {
     process_info(identifier)?
         .map(|entry| entry.0)
@@ -82,6 +105,56 @@ pub(crate) fn alive(expected: &ProcessIdentity) -> Result<bool> {
 }
 
 fn descendants() -> Result<Vec<ProcessIdentity>> {
+    let mut pending = vec![std::process::id()];
+    let mut owned = Vec::new();
+    while let Some(parent) = pending.pop() {
+        let tasks = match fs::read_dir(format!("/proc/{parent}/task")) {
+            Ok(tasks) => tasks,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(source) => {
+                return Err(ManagerError::Io {
+                    context: "cannot enumerate worker threads",
+                    source,
+                });
+            }
+        };
+        for task in tasks {
+            let path = task
+                .context("cannot inspect worker thread")?
+                .path()
+                .join("children");
+            let children = match fs::read_to_string(path) {
+                Ok(children) => children,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    if parent == std::process::id() {
+                        return scan_process_table();
+                    }
+                    continue;
+                }
+                Err(source) => {
+                    return Err(ManagerError::Io {
+                        context: "cannot inspect worker children",
+                        source,
+                    });
+                }
+            };
+            for child in children.split_whitespace() {
+                let identifier = child.parse().map_err(|_| {
+                    ManagerError::Rejected("process_identity", "invalid child process identifier")
+                })?;
+                if let Some((identity, current_parent)) = process_info(identifier)?
+                    && current_parent == parent
+                {
+                    pending.push(identifier);
+                    owned.push(identity);
+                }
+            }
+        }
+    }
+    Ok(owned)
+}
+
+fn scan_process_table() -> Result<Vec<ProcessIdentity>> {
     let mut entries = Vec::new();
     for entry in fs::read_dir("/proc").context("cannot enumerate owned processes")? {
         let entry = entry.context("cannot read process directory")?;
@@ -151,7 +224,7 @@ pub(crate) fn enable_subreaper() -> Result<()> {
         .context("cannot supervise detached descendants")
 }
 
-fn reap() -> Result<()> {
+pub(crate) fn reap() -> Result<()> {
     loop {
         match rustix::process::wait(WaitOptions::NOHANG) {
             Ok(Some(_)) => continue,
@@ -173,7 +246,10 @@ pub(crate) fn drain_descendants(deadline: Instant) -> Result<()> {
         let processes = descendants()?;
         if processes.is_empty() {
             reap()?;
-            return Ok(());
+            if descendants()?.is_empty() {
+                return Ok(());
+            }
+            continue;
         }
         for process in processes {
             signal(
@@ -257,6 +333,13 @@ pub(crate) fn run_path(
         .env_remove("CODEX_INSTALL_IF_CURRENT")
         .env_remove("CODEX_INSTALL_IF_LATEST")
         .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("XDG_DATA_HOME")
+        .env_remove("XDG_STATE_HOME")
+        .env_remove("XDG_CACHE_HOME")
+        .env_remove("XDG_RUNTIME_DIR")
+        .env_remove("BASH_ENV")
+        .env_remove("ENV")
         .env("DISABLE_AUTOUPDATER", "1")
         .env(
             "PATH",

@@ -78,7 +78,12 @@ fn read_schedule(environment: &Environment, runtime: bool) -> Result<Value> {
 }
 fn owned_cron(line: &str, tool: Tool) -> bool {
     let fields: Vec<_> = line.split_whitespace().collect();
-    fields.get(5) == Some(&"/usr/local/emhttp/plugins/user.scripts/startCustom.php")
+    fields.iter().take(5).all(|field| {
+        field
+            .bytes()
+            .all(|c| c.is_ascii_digit() || b"*/,-".contains(&c))
+    }) && matches!(fields.get(7..), Some([] | [">", "/dev/null", "2>&1"]))
+        && fields.get(5) == Some(&"/usr/local/emhttp/plugins/user.scripts/startCustom.php")
         && fields
             .get(6)
             .is_some_and(|path| wrapper_paths(tool).iter().any(|expected| expected == path))
@@ -122,6 +127,33 @@ fn verify_sources(environment: &Environment, tool: Tool) -> Result<bool> {
         tool.name()
     ));
     let Some(bytes) = configuration::read_optional(&source)? else {
+        let paths = wrapper_paths(tool);
+        for path in &paths {
+            if exists(&environment.path(path))? {
+                return Err(ManagerError::Rejected(
+                    "legacy_mismatch",
+                    "legacy wrappers exist without their persistence script",
+                ));
+            }
+        }
+        for runtime in [false, true] {
+            if exists(&schedule_path(environment, runtime))? {
+                let schedule = read_schedule(environment, runtime)?;
+                if paths.iter().any(|path| schedule.get(path).is_some()) {
+                    return Err(ManagerError::Rejected(
+                        "legacy_mismatch",
+                        "legacy schedules exist without their persistence script",
+                    ));
+                }
+            }
+        }
+        if !generated_lines(environment, tool)?.is_empty() || recovery_required(environment, tool)?
+        {
+            return Err(ManagerError::Rejected(
+                "legacy_mismatch",
+                "legacy source missing during takeover",
+            ));
+        }
         return Ok(false);
     };
     let expected: &[u8] = match tool {
@@ -224,7 +256,7 @@ impl Migration {
         if journal
             .cron_lines
             .iter()
-            .any(|(_, line)| !owned_cron(line, journal.tool))
+            .any(|(_, line)| line.lines().count() != 1 || !owned_cron(line, journal.tool))
             || journal
                 .legacy_entries
                 .iter()
@@ -238,11 +270,25 @@ impl Migration {
         Ok(())
     }
 
+    fn matches_cron(&self, entries: &[(usize, String)]) -> bool {
+        entries.iter().map(|(_, line)| line).eq(self
+            .journal
+            .cron_lines
+            .iter()
+            .map(|(_, line)| line))
+    }
+
     pub(crate) fn disable(&mut self, environment: &Environment) -> Result<()> {
         let _schedules =
             crate::jobs::lock_file(&environment.path("/run/ai-cli-manager/legacy-schedules.lock"))?;
         refuse_legacy_processes(environment, self.journal.tool)?;
         self.validate()?;
+        if !verify_sources(environment, self.journal.tool)? {
+            return Err(ManagerError::Rejected(
+                "migration_conflict",
+                "legacy inputs changed during takeover",
+            ));
+        }
         for copy in &self.journal.copies {
             let mut schedule = read_schedule(environment, copy.runtime)?;
             for (path, before) in &copy.entries {
@@ -254,17 +300,27 @@ impl Migration {
                 }
                 schedule[path] = disabled(before);
             }
-            write_json(&schedule_path(environment, copy.runtime), &schedule)?;
+            replace_json(&schedule_path(environment, copy.runtime), &schedule)?;
         }
         let contents = cron(environment)?;
+        let owned = parse_generated_lines(&contents, self.journal.tool)?;
+        if !self.matches_cron(&owned) {
+            return Err(ManagerError::Rejected(
+                "migration_conflict",
+                "legacy cron changed during takeover",
+            ));
+        }
+        let mut indices = owned.iter().map(|(index, _)| *index).peekable();
         let filtered: String = contents
             .split_inclusive('\n')
-            .filter(|line| !owned_cron(line, self.journal.tool))
+            .enumerate()
+            .filter_map(|(index, line)| indices.next_if_eq(&index).is_none().then_some(line))
             .collect();
-        crate::environment::write_bytes(
+        crate::environment::replace_bytes(
             &environment.path("/boot/config/plugins/user.scripts/customSchedule.cron"),
             filtered.as_bytes(),
         )?;
+        verify_disabled(environment, self.journal.tool)?;
         self.journal.phase = Phase::Disabled;
         self.save(environment)
     }
@@ -306,7 +362,7 @@ impl Migration {
                     }
                     schedule[path] = before.clone();
                 }
-                write_json(&schedule_path(environment, copy.runtime), &schedule)
+                replace_json(&schedule_path(environment, copy.runtime), &schedule)
             })();
             if let Err(error) = result {
                 failure = Some(match failure {
@@ -317,31 +373,29 @@ impl Migration {
         }
         let result = (|| {
             let contents = cron(environment)?;
-            let mut lines: Vec<String> =
-                contents.split_inclusive('\n').map(str::to_owned).collect();
-            if lines.iter().any(|line| {
-                owned_cron(line, self.journal.tool)
-                    && !self
-                        .journal
-                        .cron_lines
-                        .iter()
-                        .any(|(_, before)| before == line)
-            }) {
+            let owned = parse_generated_lines(&contents, self.journal.tool)?;
+            if owned.is_empty() && !self.journal.cron_lines.is_empty() {
+                let mut lines: Vec<&str> = contents.split_inclusive('\n').collect();
+                for (index, line) in &self.journal.cron_lines {
+                    lines.insert((*index).min(lines.len()), line);
+                }
+                let restored = lines.concat();
+                if !self.matches_cron(&parse_generated_lines(&restored, self.journal.tool)?) {
+                    return Err(ManagerError::Rejected(
+                        "migration_conflict",
+                        "cannot safely restore legacy cron lines",
+                    ));
+                }
+                crate::environment::replace_bytes(
+                    &environment.path("/boot/config/plugins/user.scripts/customSchedule.cron"),
+                    restored.as_bytes(),
+                )?;
+            } else if !self.matches_cron(&owned) {
                 return Err(ManagerError::Rejected(
                     "migration_conflict",
                     "owned cron entries changed during rollback",
                 ));
             }
-            for (index, line) in &self.journal.cron_lines {
-                if lines.iter().any(|current| current == line) {
-                    continue;
-                }
-                lines.insert((*index).min(lines.len()), line.clone());
-            }
-            crate::environment::write_bytes(
-                &environment.path("/boot/config/plugins/user.scripts/customSchedule.cron"),
-                lines.concat().as_bytes(),
-            )?;
             for name in &self.journal.legacy_entries {
                 let original = self.storage.root().join(name);
                 let backup = self.backup().join(name);
@@ -382,6 +436,118 @@ impl Migration {
     }
 }
 
+fn verified_schedules(environment: &Environment, tool: Tool) -> Result<Vec<ScheduleCopy>> {
+    let mut copies = Vec::new();
+    for runtime in [false, true] {
+        let schedule = read_schedule(environment, runtime)?;
+        let mut entries = BTreeMap::new();
+        for (index, path) in wrapper_paths(tool).into_iter().enumerate() {
+            let entry = &schedule[&path];
+            if entry["script"] != path
+                || entry["frequency"] != ["start", "custom", "stop"][index]
+                || !entry["id"].is_string()
+                || !entry["custom"].is_string()
+                || (index == 1 && entry["custom"].as_str().map(str::trim) != Some("*/15 * * * *"))
+            {
+                return Err(ManagerError::Rejected(
+                    "legacy_mismatch",
+                    "expected legacy schedule entry is missing or invalid",
+                ));
+            }
+            entries.insert(path, entry.clone());
+        }
+        copies.push(ScheduleCopy { runtime, entries });
+    }
+
+    if copies[0].entries != copies[1].entries {
+        return Err(ManagerError::Rejected(
+            "legacy_mismatch",
+            "legacy schedule copies disagree",
+        ));
+    }
+    Ok(copies)
+}
+
+fn generated_lines(environment: &Environment, tool: Tool) -> Result<Vec<(usize, String)>> {
+    parse_generated_lines(&cron(environment)?, tool)
+}
+
+fn parse_generated_lines(contents: &str, tool: Tool) -> Result<Vec<(usize, String)>> {
+    let mut lines = Vec::new();
+    let paths = wrapper_paths(tool);
+    for (index, line) in contents.split_inclusive('\n').enumerate() {
+        if !line.trim_start().starts_with('#') && paths.iter().any(|path| line.contains(path)) {
+            if !owned_cron(line, tool) {
+                return Err(ManagerError::Rejected(
+                    "legacy_mismatch",
+                    "unexpected cron command references the legacy tool",
+                ));
+            }
+            lines.push((index, line.to_owned()));
+        }
+    }
+    Ok(lines)
+}
+
+pub(crate) fn check_backup(
+    environment: &Environment,
+    tool: Tool,
+    root: &std::path::Path,
+) -> Result<PathBuf> {
+    let backup = root.join("legacy-migration-backup");
+    if exists(&backup)? && configuration::read_optional(&journal_path(environment, tool))?.is_none()
+    {
+        return Err(ManagerError::Rejected(
+            "migration_conflict",
+            "unowned legacy migration backup already exists",
+        ));
+    }
+    Ok(backup)
+}
+
+pub(crate) fn inspect(environment: &Environment, tool: Tool) -> Result<&'static str> {
+    if recovery_required(environment, tool)? {
+        return Err(ManagerError::Rejected(
+            "migration_recovery_required",
+            "interrupted takeover requires recovery",
+        ));
+    }
+    if !verify_sources(environment, tool)? {
+        return Ok("absent");
+    }
+    refuse_legacy_processes(environment, tool)?;
+    if let Some(bytes) = configuration::read_optional(&journal_path(environment, tool))?
+        && serde_json::from_slice::<Journal>(&bytes)?.phase == Phase::Committed
+    {
+        verify_disabled(environment, tool)?;
+        return Ok("committed");
+    }
+    verified_schedules(environment, tool)?;
+    generated_lines(environment, tool)?;
+    Ok("matched")
+}
+
+fn verify_disabled(environment: &Environment, tool: Tool) -> Result<()> {
+    for runtime in [false, true] {
+        let schedule = read_schedule(environment, runtime)?;
+        if wrapper_paths(tool).iter().any(|path| {
+            schedule[path]["frequency"] != "disabled" || schedule[path]["script"] != *path
+        }) {
+            return Err(ManagerError::Rejected(
+                "migration_conflict",
+                "legacy scheduling is no longer disabled",
+            ));
+        }
+    }
+    if !generated_lines(environment, tool)?.is_empty() {
+        return Err(ManagerError::Rejected(
+            "migration_conflict",
+            "legacy cron jobs remain active",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn begin(
     environment: &Environment,
     tool: Tool,
@@ -400,6 +566,7 @@ pub(crate) fn begin(
             ));
         }
         if journal.phase == Phase::Committed {
+            verify_disabled(environment, tool)?;
             return Ok(None);
         }
         if journal.phase != Phase::RolledBack {
@@ -415,38 +582,10 @@ pub(crate) fn begin(
             ));
         }
     }
-    let mut copies = Vec::new();
-    for runtime in [false, true] {
-        let schedule = read_schedule(environment, runtime)?;
-        let mut entries = BTreeMap::new();
-        for path in wrapper_paths(tool) {
-            let entry = &schedule[&path];
-            if entry["script"] != path || !entry["frequency"].is_string() {
-                return Err(ManagerError::Rejected(
-                    "legacy_mismatch",
-                    "expected legacy schedule entry is missing or invalid",
-                ));
-            }
-            entries.insert(path, entry.clone());
-        }
-        copies.push(ScheduleCopy { runtime, entries });
-    }
-    let contents = cron(environment)?;
-    let cron_lines = contents
-        .split_inclusive('\n')
-        .enumerate()
-        .filter(|(_, line)| owned_cron(line, tool))
-        .map(|(index, line)| (index, line.to_owned()))
-        .collect();
+    let copies = verified_schedules(environment, tool)?;
+    let cron_lines = generated_lines(environment, tool)?;
     let storage = StorageLease::acquire(environment, tool, true)?;
-    let backup = storage.root().join("legacy-migration-backup");
-    if exists(&backup)? && configuration::read_optional(&journal_path(environment, tool))?.is_none()
-    {
-        return Err(ManagerError::Rejected(
-            "migration_conflict",
-            "unowned legacy migration backup already exists",
-        ));
-    }
+    let backup = check_backup(environment, tool, &storage.root())?;
     private_directory(&backup)?;
     let temporary = tempfile::Builder::new()
         .prefix("policy-")

@@ -1,4 +1,6 @@
-# Implementation progress
+# Initial implementation history
+
+See [desktop validation](desktop-validation.md) for the latest checks and [server validation](server-validation.md) for remaining gates.
 
 Plan: `docs/superpowers/plans/2026-11-11-ai-cli-manager.md`
 

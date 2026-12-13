@@ -139,12 +139,6 @@ impl Tool {
             Self::Codex => "codex",
         }
     }
-    pub(crate) fn live(self) -> &'static str {
-        match self {
-            Self::Claude => "/root/.claude",
-            Self::Codex => "/root/.codex",
-        }
-    }
     pub(crate) fn persistent(self) -> &'static str {
         match self {
             Self::Claude => "/mnt/user/appdata/claude-code",
@@ -180,19 +174,73 @@ impl ToolSelection {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
 #[serde(rename_all = "snake_case")]
+pub(crate) enum CleanupKind {
+    Previous,
+    Package,
+    Legacy,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum StorageChoice {
+    Move,
+    KeepLive,
+    RestoreDestination,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Operation {
+    Usage,
+    Cleanup {
+        kind: CleanupKind,
+        identifier: String,
+    },
+    Storage {
+        destination: String,
+        choice: StorageChoice,
+    },
     Initialize,
     Restore,
     Backup,
     Install,
     Update,
+    ScheduledUpdate,
+    RestoreVersion {
+        version: String,
+    },
     #[cfg(feature = "test-support")]
     Probe,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SaveProfile {
+    Fast,
+    #[default]
+    Balanced,
+    Conservative,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ReleasePolicy {
+    #[default]
+    LatestStable,
+    VerifiedOnly,
+    Pinned(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ToolSettings {
+    #[serde(default)]
+    pub(crate) release_policy: ReleasePolicy,
+    #[serde(default)]
+    pub(crate) defer_while_active: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) save_profile: Option<SaveProfile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) storage_path: Option<String>,
     pub(crate) enabled: bool,
     pub(crate) initialized: bool,
     pub(crate) automatic_updates: bool,
@@ -200,6 +248,10 @@ pub(crate) struct ToolSettings {
 impl Default for ToolSettings {
     fn default() -> Self {
         Self {
+            release_policy: ReleasePolicy::default(),
+            defer_while_active: false,
+            save_profile: None,
+            storage_path: None,
             enabled: false,
             initialized: false,
             automatic_updates: true,
@@ -210,13 +262,25 @@ impl Default for ToolSettings {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Settings {
+    #[serde(default = "default_retention")]
+    pub(crate) closed_session_days: u16,
+    #[serde(default)]
+    pub(crate) diagnostics: crate::diagnostics::Preferences,
+    #[serde(default)]
+    pub(crate) save_profile: SaveProfile,
     pub(crate) backup_interval_minutes: u16,
     pub(crate) claude: ToolSettings,
     pub(crate) codex: ToolSettings,
 }
+fn default_retention() -> u16 {
+    30
+}
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            closed_session_days: default_retention(),
+            diagnostics: Default::default(),
+            save_profile: SaveProfile::default(),
             backup_interval_minutes: 15,
             claude: ToolSettings::default(),
             codex: ToolSettings::default(),
@@ -236,7 +300,36 @@ impl Settings {
             Tool::Codex => &mut self.codex,
         }
     }
+    pub(crate) fn storage_path(&self, tool: Tool) -> &str {
+        self.tool(tool)
+            .storage_path
+            .as_deref()
+            .unwrap_or(tool.persistent())
+    }
     pub(crate) fn validate(&self) -> Result<()> {
+        self.diagnostics.validate()?;
+        if self.closed_session_days > 365 {
+            return Err(ManagerError::Rejected(
+                "invalid_settings",
+                "choose 0–365 days of closed session metadata",
+            ));
+        }
+        for tool in Tool::ALL {
+            crate::storage::validate_path(self.storage_path(tool))?;
+            if let ReleasePolicy::Pinned(version) = &self.tool(tool).release_policy
+                && crate::operations::version_numbers(version).is_none()
+            {
+                return Err(ManagerError::Rejected(
+                    "invalid_settings",
+                    "pin a stable numeric version",
+                ));
+            }
+        }
+        crate::storage::check_overlap(
+            self.storage_path(Tool::Claude),
+            self.storage_path(Tool::Codex),
+        )?;
+
         if ![5, 15, 30, 60].contains(&self.backup_interval_minutes) {
             return Err(ManagerError::Rejected(
                 "invalid_settings",

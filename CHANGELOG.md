@@ -3,7 +3,11 @@
 ## 0.1.0 — desktop preview
 
 - Rust backend and Rust fixture tests for persistence, updates, migration, concurrency, and lifecycle handling.
-- Immutable full-copy generations, complete Codex packages, SQLite online backups, and private permissions.
+- State saves triggered by filesystem changes, agent hooks and a periodic fallback.
+- Immutable generations, separate package storage, complete Codex helpers, SQLite online saves and private permissions.
+- Read-only adoption preflight, migration conflict checks and exact rollback of duplicate cron entries.
+- Verify the package before pausing work. Keep package maintenance separate from array shutdown.
+- Session metadata, readiness and restart reporting, storage controls and per-tool save profiles.
 - Explicit independent adoption of the reviewed Claude Code and Codex UserScripts.
 - Native settings, tracked background jobs, secret-free status, and failure notifications.
 - Static-musl Slackware package, SHA256 plugin manifest, CI, and manual draft release workflow.

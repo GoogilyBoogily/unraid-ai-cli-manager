@@ -144,3 +144,321 @@ fn partial_transfer_or_disk_full_cannot_publish_or_advance_success() {
         assert_eq!(fs::read(root.join("last-success.json")).unwrap(), receipt);
     }
 }
+
+#[test]
+fn claude_state_saves_survive_package_loss_but_reject_invalid_configuration() {
+    let fixture = prepared();
+    assert_eq!(backup(&fixture)["state"], "succeeded");
+    let root = fixture.root().join("mnt/user/appdata/claude-code");
+    fs::rename(
+        fixture.root().join("root/.local/share/claude/versions"),
+        fixture.root().join("held-versions"),
+    )
+    .unwrap();
+    fixture.write("root/.claude/history.jsonl", "latest");
+    assert_eq!(backup(&fixture)["state"], "succeeded");
+    assert_eq!(
+        fs::read_to_string(root.join("current/root/.claude/history.jsonl")).unwrap(),
+        "latest"
+    );
+    let selected = fs::read_link(root.join("current")).unwrap();
+    fixture.write("root/.claude/settings.json", "{");
+    assert_eq!(backup(&fixture)["state"], "failed");
+    assert_eq!(fs::read_link(root.join("current")).unwrap(), selected);
+}
+
+#[test]
+fn old_combined_generation_can_seed_a_separate_package_cache() {
+    let fixture = prepared();
+    assert_eq!(backup(&fixture)["state"], "succeeded");
+    let root = fixture.root().join("mnt/user/appdata/claude-code");
+    let generation = root.join("current");
+    let manifest_path = generation.join("manifest.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+    let cache = root
+        .join("packages")
+        .join(manifest["package_identifier"].as_str().unwrap());
+    fs::rename(cache.join(".local"), generation.join("root/.local")).unwrap();
+    manifest["format_version"] = 1.into();
+    manifest
+        .as_object_mut()
+        .unwrap()
+        .remove("package_identifier");
+    manifest
+        .as_object_mut()
+        .unwrap()
+        .remove("live_package_error");
+    fs::write(manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    fs::rename(
+        fixture.root().join("root/.local"),
+        fixture.root().join("held-local"),
+    )
+    .unwrap();
+    let saved = backup(&fixture);
+    assert_eq!(saved["state"], "succeeded", "{saved}");
+    let status = fixture.json(&["status", "--tool", "claude"]);
+    assert_eq!(
+        status["tools"]["claude"]["last_backup_package_error"],
+        "io_failure"
+    );
+    assert_eq!(status["tools"]["claude"]["versions"]["cached"], "1.0.0");
+    assert!(!generation.join("root/.local").exists());
+}
+
+#[test]
+fn package_reference_must_stay_inside_managed_cache() {
+    let fixture = prepared();
+    assert_eq!(backup(&fixture)["state"], "succeeded");
+    let current = fixture.root().join("mnt/user/appdata/claude-code/current");
+    let selected = fs::read_link(&current).unwrap();
+    let manifest_path = current.join("manifest.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+    manifest["package_identifier"] = "../other".into();
+    fs::write(manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    assert_eq!(backup(&fixture)["error_code"], "invalid_generation");
+    assert_eq!(fs::read_link(current).unwrap(), selected);
+}
+
+#[test]
+fn failed_external_upgrade_or_mid_save_launcher_loss_keeps_valid_state() {
+    for during_transfer in [false, true] {
+        let fixture = prepared();
+        assert_eq!(backup(&fixture)["state"], "succeeded");
+        let store = fixture.root().join("mnt/user/appdata/claude-code");
+        fixture.write("root/.claude/history.jsonl", "latest");
+        if during_transfer {
+            fixture.executable(
+                "bin/rsync",
+                r#"#!/bin/sh
+launcher="$AI_CLI_MANAGER_TEST_ROOT/root/.local/bin/claude"
+if test -L "$launcher"; then mv "$launcher" "$launcher.held"; fi
+exec /usr/bin/rsync "$@"
+"#,
+            );
+        } else {
+            fixture.executable(
+                "root/.local/share/claude/versions/2.0.0",
+                "#!/bin/sh\nexit 1\n",
+            );
+            let launcher = fixture.root().join("root/.local/bin/claude");
+            fs::rename(&launcher, launcher.with_extension("held")).unwrap();
+            symlink("../share/claude/versions/2.0.0", launcher).unwrap();
+        }
+        let result = backup(&fixture);
+        assert_eq!(result["state"], "succeeded", "{result}");
+        let status = fixture.json(&["status", "--tool", "claude"]);
+        assert_eq!(status["tools"]["claude"]["versions"]["cached"], "1.0.0");
+        assert!(status["tools"]["claude"]["last_backup_package_error"].is_string());
+        assert_eq!(
+            fs::read_to_string(store.join("current/root/.claude/history.jsonl")).unwrap(),
+            "latest"
+        );
+    }
+}
+
+#[test]
+fn incremental_save_reuses_only_unchanged_files_even_with_matching_timestamps() {
+    use std::os::unix::fs::MetadataExt;
+    let fixture = prepared();
+    fixture.write("root/.claude/history.jsonl", "stable");
+    let live = fixture.root().join("root/.claude/settings.json");
+    let modified = live.metadata().unwrap().modified().unwrap();
+    assert_eq!(backup(&fixture)["state"], "succeeded");
+    let root = fixture.root().join("mnt/user/appdata/claude-code");
+    let first = root.join("current/root/.claude").canonicalize().unwrap();
+    fixture.write("root/.claude/settings.json", r#"{"answer":43}"#);
+    fs::File::open(&live)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    assert_eq!(backup(&fixture)["state"], "succeeded");
+    let current = root.join("current/root/.claude");
+    assert_eq!(
+        first.join("history.jsonl").metadata().unwrap().ino(),
+        current.join("history.jsonl").metadata().unwrap().ino()
+    );
+    assert_eq!(
+        fs::read_to_string(first.join("settings.json")).unwrap(),
+        r#"{"answer":42}"#
+    );
+    assert_eq!(
+        fs::read_to_string(current.join("settings.json")).unwrap(),
+        r#"{"answer":43}"#
+    );
+    let status = fixture.json(&["status", "--tool", "claude"]);
+    assert_eq!(status["tools"]["claude"]["persistence_method"], "hardlink");
+}
+
+fn simulate_cold_boot(fixture: &common::Fixture) {
+    fs::rename(fixture.root().join("root"), fixture.root().join("old-root")).unwrap();
+    fs::create_dir(fixture.root().join("root")).unwrap();
+}
+
+#[test]
+fn damaged_manifest_recovers_previous_without_resurrecting_credentials() {
+    let fixture = prepared();
+    fixture.write("root/.claude/.credentials.json", r#"{"token":"fixture"}"#);
+    assert_eq!(backup(&fixture)["state"], "succeeded");
+    let store = fixture.root().join("mnt/user/appdata/claude-code");
+    let first = fs::read_link(store.join("current")).unwrap();
+    fs::rename(
+        fixture.root().join("root/.claude/.credentials.json"),
+        fixture.root().join("held-credential"),
+    )
+    .unwrap();
+    fixture.write("root/.claude/settings.json", "{}");
+    assert_eq!(backup(&fixture)["state"], "succeeded");
+    let damaged = store.join(fs::read_link(store.join("current")).unwrap());
+    fs::write(damaged.join("manifest.json"), "{").unwrap();
+    simulate_cold_boot(&fixture);
+    let result = fixture.wait(&fixture.json(&["restore", "--tool", "claude"]));
+    assert_eq!(result["state"], "succeeded", "{result}");
+    assert_eq!(fs::read_link(store.join("current")).unwrap(), first);
+    assert!(
+        !fixture
+            .root()
+            .join("root/.claude/.credentials.json")
+            .exists()
+    );
+    assert!(fixture.root().join("root/.claude/settings.json").is_file());
+    assert_eq!(
+        fixture.json(&["status", "--tool", "claude"])["tools"]["claude"]["recovery_warning"],
+        true
+    );
+    assert_eq!(backup(&fixture)["state"], "succeeded");
+    assert!(damaged.join("manifest.json").is_file());
+}
+
+#[test]
+fn lost_selector_recovers_only_confirmed_unchanged_credentials() {
+    for changed in [false, true] {
+        let fixture = prepared();
+        let credential = "root/.claude/.credentials.json";
+        fixture.write(credential, r#"{"account":"old"}"#);
+        assert_eq!(backup(&fixture)["state"], "succeeded");
+        if changed {
+            fixture.write(credential, r#"{"account":"new"}"#);
+        }
+        assert_eq!(backup(&fixture)["state"], "succeeded");
+        let root = fixture.root().join("mnt/user/appdata/claude-code");
+        fs::rename(root.join("current"), root.join("lost-selector")).unwrap();
+        simulate_cold_boot(&fixture);
+        let result = fixture.wait(&fixture.json(&["restore", "--tool", "claude"]));
+        assert_eq!(result["state"], "succeeded", "{result}");
+        assert_eq!(fixture.root().join(credential).is_file(), !changed);
+        let record = fs::read_to_string(root.join("authentication.json")).unwrap();
+        assert!(!record.contains("account"));
+    }
+}
+
+#[test]
+fn two_invalid_generations_never_initialize_empty_state() {
+    let fixture = prepared();
+    for _ in 0..2 {
+        assert_eq!(backup(&fixture)["state"], "succeeded");
+    }
+    for selector in ["current", "previous"] {
+        fixture.write(
+            &format!("mnt/user/appdata/claude-code/{selector}/manifest.json"),
+            "{",
+        );
+    }
+    simulate_cold_boot(&fixture);
+    let result = fixture.wait(&fixture.json(&["restore", "--tool", "claude"]));
+    assert_eq!(result["state"], "failed");
+    assert!(
+        !fixture
+            .root()
+            .join("root/.claude-persist-restored")
+            .exists()
+    );
+    assert!(!fixture.root().join("root/.claude").exists());
+}
+
+#[test]
+fn missing_current_with_existing_recovery_point_is_not_a_first_save() {
+    let fixture = prepared();
+    for _ in 0..2 {
+        assert_eq!(backup(&fixture)["state"], "succeeded");
+    }
+    let root = fixture.root().join("mnt/user/appdata/claude-code");
+    let previous = root.join("previous").canonicalize().unwrap();
+    fs::rename(root.join("current"), root.join("lost-selector")).unwrap();
+    let result = backup(&fixture);
+    assert_eq!(result["state"], "failed", "{result}");
+    assert!(previous.join("manifest.json").is_file());
+}
+
+#[test]
+fn wrong_cached_version_falls_back_before_touching_live_state() {
+    let fixture = prepared();
+    assert_eq!(backup(&fixture)["state"], "succeeded");
+    let store = fixture.root().join("mnt/user/appdata/claude-code");
+    let first = fs::read_link(store.join("current")).unwrap();
+    fixture.executable(
+        "root/.local/share/claude/versions/2.0.0",
+        "#!/bin/sh\necho 2.0.0\n",
+    );
+    let launcher = fixture.root().join("root/.local/bin/claude");
+    fs::rename(&launcher, launcher.with_extension("old")).unwrap();
+    symlink("../share/claude/versions/2.0.0", &launcher).unwrap();
+    assert_eq!(backup(&fixture)["state"], "succeeded");
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(store.join("current/manifest.json")).unwrap()).unwrap();
+    fs::write(
+        store
+            .join("packages")
+            .join(manifest["package_identifier"].as_str().unwrap())
+            .join(".local/share/claude/versions/2.0.0"),
+        "#!/bin/sh\necho 9.9.9\n",
+    )
+    .unwrap();
+    simulate_cold_boot(&fixture);
+    let job = fixture.wait(&fixture.json(&["restore", "--tool", "claude"]));
+    assert_eq!(job["state"], "succeeded", "{job}");
+    assert_eq!(fs::read_link(store.join("current")).unwrap(), first);
+    assert!(launcher.canonicalize().unwrap().ends_with("1.0.0"));
+}
+
+#[test]
+fn failed_authentication_publication_preserves_both_selectors() {
+    let fixture = prepared();
+    for _ in 0..2 {
+        assert_eq!(backup(&fixture)["state"], "succeeded");
+    }
+    let store = fixture.root().join("mnt/user/appdata/claude-code");
+    let selectors = || ["current", "previous"].map(|name| fs::read_link(store.join(name)).unwrap());
+    let before = selectors();
+    fs::rename(store.join("authentication.json"), store.join("held-auth")).unwrap();
+    fs::create_dir(store.join("authentication.json")).unwrap();
+    assert_eq!(backup(&fixture)["state"], "failed");
+    assert_eq!(selectors(), before);
+}
+
+#[test]
+fn interrupted_selector_publication_repairs_previous_on_cold_boot() {
+    let fixture = prepared();
+    let store = fixture.root().join("mnt/user/appdata/claude-code");
+    assert_eq!(backup(&fixture)["state"], "succeeded");
+    let previous = fs::read_link(store.join("current")).unwrap();
+    assert_eq!(backup(&fixture)["state"], "succeeded");
+    let current = fs::read_link(store.join("current")).unwrap();
+    fs::rename(store.join("previous"), store.join("held")).unwrap();
+    fs::write(
+        store.join("publication.json"),
+        serde_json::json!({
+            "current":current.file_name().unwrap().to_str().unwrap(),
+            "previous":previous.file_name().unwrap().to_str().unwrap(),
+        })
+        .to_string(),
+    )
+    .unwrap();
+    simulate_cold_boot(&fixture);
+    let result = fixture.wait(&fixture.json(&["restore", "--tool", "claude"]));
+    assert_eq!(result["state"], "succeeded", "{result}");
+    assert_eq!(fs::read_link(store.join("previous")).unwrap(), previous);
+    assert_eq!(fs::read_link(store.join("current")).unwrap(), current);
+    assert!(!store.join("publication.json").exists());
+}

@@ -2,6 +2,8 @@
 
 Inspected on 2026-11-11. These source observations don't establish behavior on Unraid 7.3.4. Record actual server evidence in `server-validation.md` before approving vendor targets or public releases.
 
+Rechecked the event, cron, Plugin Manager and UserScripts sources on 2026-12-12. Plugin Manager evaluates manifest files in order. Its install path reuses an existing archive with a matching digest and can unlink one with a bad digest. Check the cached path before staging a local pilot. The manager rechecks the SHA256 immediately before maintenance. The lowercase plugin bounds and the package bounds target 7.3.4 through major version 7.
+
 - [Unraid events](https://raw.githubusercontent.com/unraid/webgui/master/sbin/emhttp_event) run synchronously. The manager's mount hook must only enqueue work. The stop hooks enforce admission and bounded draining.
 - [Plugin Manager](https://raw.githubusercontent.com/unraid/webgui/master/emhttp/plugins/dynamix.plugin.manager/scripts/plugin) registers a plugin before running post-hooks. Post-hooks receive type, method, plugin basename, and an empty error on success. SHA256 is supported in FILE entries.
 - [Cron registration](https://raw.githubusercontent.com/unraid/webgui/master/sbin/update_cron) includes cron files only for registered plugin basenames. Keep the plugin basename `ai-cli-manager.plg` aligned with its configuration directory.

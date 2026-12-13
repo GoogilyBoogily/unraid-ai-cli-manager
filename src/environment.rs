@@ -4,7 +4,6 @@ use std::{
     fs, io,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 #[derive(Clone)]
@@ -12,6 +11,18 @@ pub(crate) struct Environment {
     root: PathBuf,
     pub(crate) fixture: bool,
 }
+
+pub(crate) const REQUIRED_PROGRAMS: &[&str] = &[
+    "rsync",
+    "curl",
+    "mountpoint",
+    "logger",
+    "notify",
+    "update_cron",
+    "bash",
+    "sh",
+];
+pub(crate) const LEGACY_PROGRAMS: &[&str] = &["jq", "sqlite3", "flock", "timeout"];
 
 impl Environment {
     pub(crate) fn from_process() -> Result<Self> {
@@ -77,17 +88,8 @@ impl Environment {
     }
 
     pub(crate) fn program(&self, name: &str) -> Result<PathBuf> {
-        let allowed = [
-            "rsync",
-            "curl",
-            "mountpoint",
-            "logger",
-            "notify",
-            "update_cron",
-            "bash",
-            "sh",
-        ]
-        .contains(&name)
+        let allowed = REQUIRED_PROGRAMS.contains(&name)
+            || LEGACY_PROGRAMS.contains(&name)
             || (cfg!(feature = "test-support") && self.fixture && name == "probe");
         if !allowed {
             return Err(ManagerError::Rejected(
@@ -97,7 +99,10 @@ impl Environment {
         }
         if self.fixture {
             let path = self.root.join("bin").join(name);
-            if !path.is_file() {
+            if !path.is_file()
+                || !fs::metadata(&path)
+                    .is_ok_and(|metadata| metadata.permissions().mode() & 0o111 != 0)
+            {
                 return Err(ManagerError::Rejected(
                     "missing_dependency",
                     "fixture program is missing",
@@ -126,17 +131,23 @@ impl Environment {
             ))
     }
 
+    pub(crate) fn stopping(&self) -> bool {
+        [
+            "/run/ai-cli-manager/stopping",
+            "/run/ai-cli-manager/maintenance",
+        ]
+        .iter()
+        .any(|path| self.path(path).try_exists().unwrap_or(true))
+    }
+
     pub(crate) fn storage_available(&self) -> Result<bool> {
-        if self.fixture {
-            return Ok(
-                self.path("/.storage-mounted").is_file() && self.path("/mnt/user/appdata").is_dir()
-            );
+        let settings = self.settings()?;
+        for tool in crate::domain::Tool::ALL {
+            if crate::storage::available(self, settings.storage_path(tool))? {
+                return Ok(true);
+            }
         }
-        let mounted = Command::new(self.program("mountpoint")?)
-            .args(["-q", "/mnt/user"])
-            .status()
-            .context("cannot check user-share mount")?;
-        Ok(mounted.success() && self.path("/mnt/user/appdata").is_dir())
+        Ok(false)
     }
 
     pub(crate) fn settings(&self) -> Result<Settings> {
@@ -178,6 +189,10 @@ pub(crate) fn private_directory(path: &Path) -> Result<()> {
         ));
     }
     fs::create_dir_all(path).context("cannot create private directory")?;
+    // The Unraid flash filesystem sets permissions at mount time.
+    if path == Path::new("/boot/config/plugins/ai-cli-manager") {
+        return Ok(());
+    }
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))
         .context("cannot protect private directory")
 }

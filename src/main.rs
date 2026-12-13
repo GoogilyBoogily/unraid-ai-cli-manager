@@ -1,14 +1,20 @@
 #![forbid(unsafe_code)]
 
 mod configuration;
+mod diagnostics;
 mod domain;
 mod environment;
 mod generations;
+mod hooks;
 mod jobs;
 mod migration;
+mod monitor;
 mod operations;
+mod preflight;
 mod process;
+mod sessions;
 mod sqlite;
+mod storage;
 mod tools;
 mod unraid;
 
@@ -26,6 +32,21 @@ struct Arguments {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Inspect adoption prerequisites without writing files or invoking a vendor CLI.
+    Preflight {
+        #[arg(long, value_enum, default_value = "all")]
+        tool: ToolSelection,
+        #[arg(long)]
+        json: bool,
+    },
+    Sessions {
+        #[arg(long, value_enum)]
+        tool: Tool,
+        #[arg(long, default_value_t = 0)]
+        offset: u32,
+        #[arg(long)]
+        json: bool,
+    },
     Status {
         #[arg(long, value_enum, default_value = "all")]
         tool: ToolSelection,
@@ -65,6 +86,20 @@ enum Action {
 
 #[derive(Subcommand)]
 enum InternalAction {
+    Monitor,
+    Watchdog,
+    RestoreVersion {
+        #[arg(long, value_enum)]
+        tool: Tool,
+        #[arg(long)]
+        version: String,
+        #[arg(long, required = true)]
+        confirm: bool,
+    },
+    Signal {
+        #[arg(long, value_enum)]
+        tool: Tool,
+    },
     Supervise {
         #[arg(long)]
         identifier: String,
@@ -83,7 +118,30 @@ enum InternalAction {
         #[arg(long)]
         host_execution_opt_in: bool,
     },
+    Usage {
+        #[arg(long, value_enum)]
+        tool: Tool,
+    },
+    Cleanup {
+        #[arg(long, value_enum)]
+        tool: Tool,
+        #[arg(long, value_enum)]
+        kind: domain::CleanupKind,
+        #[arg(long)]
+        identifier: String,
+        #[arg(long, required = true)]
+        confirm: bool,
+    },
+    Storage {
+        #[arg(long, value_enum)]
+        tool: Tool,
+        #[arg(long)]
+        destination: String,
+        #[arg(long, value_enum)]
+        choice: domain::StorageChoice,
+    },
     Settings,
+    TestNotification,
     Tick {
         #[arg(long, value_enum)]
         operation: ScheduledOperation,
@@ -98,6 +156,8 @@ enum InternalAction {
         #[arg(long, default_value_t = 120_000)]
         budget_milliseconds: u64,
     },
+    Upgrade,
+    Resume,
     Uninstall,
     PluginHook {
         kind: String,
@@ -133,28 +193,102 @@ fn execute_operation(
 fn run(arguments: Arguments) -> Result<Value> {
     let environment = Environment::from_process()?;
     match arguments.command {
+        Action::Preflight { tool, .. } => preflight::report(&environment, tool),
+        Action::Sessions { tool, offset, .. } => sessions::list(&environment, tool, offset),
         Action::Status { tool, .. } => operations::status(&environment, tool),
         Action::Internal { action } => match action {
-            InternalAction::Tick { operation, tool } => jobs::scheduled(
-                &environment,
+            InternalAction::Signal { tool } => monitor::signal(&environment, tool),
+            InternalAction::Monitor => monitor::run(&environment),
+            InternalAction::Watchdog => monitor::watchdog(&environment),
+            InternalAction::RestoreVersion {
                 tool,
-                match operation {
-                    ScheduledOperation::Backup => Operation::Backup,
-                    ScheduledOperation::Update => Operation::Update,
-                },
-            ),
+                version,
+                confirm,
+            } => {
+                if !confirm || operations::version_numbers(&version).is_none() {
+                    return Err(ManagerError::Rejected(
+                        "invalid_version",
+                        "confirm a numeric release",
+                    ));
+                }
+                jobs::submit(
+                    &environment,
+                    tool,
+                    Operation::RestoreVersion { version },
+                    false,
+                    600_000,
+                )
+            }
+            InternalAction::Tick { operation, tool } => match operation {
+                ScheduledOperation::Backup => {
+                    jobs::scheduled(&environment, tool, Operation::Backup)
+                }
+                ScheduledOperation::Update => operations::schedule_update(&environment, tool),
+            },
             InternalAction::Event { event } => unraid::event(&environment, &event),
             InternalAction::Start => unraid::start(&environment),
             InternalAction::Shutdown {
                 budget_milliseconds,
-            } => unraid::shutdown(&environment, budget_milliseconds, false),
-            InternalAction::Uninstall => unraid::shutdown(&environment, 120_000, true),
+            } => unraid::shutdown(&environment, budget_milliseconds, unraid::StopReason::Array),
+            InternalAction::Upgrade => {
+                unraid::shutdown(&environment, 120_000, unraid::StopReason::Upgrade)
+            }
+            InternalAction::Resume => unraid::resume(&environment),
+            InternalAction::Uninstall => {
+                unraid::shutdown(&environment, 120_000, unraid::StopReason::Uninstall)
+            }
             InternalAction::PluginHook {
                 kind,
                 method,
                 plugin,
                 error,
             } => unraid::plugin_hook(&environment, &kind, &method, &plugin, &error),
+            InternalAction::Usage { tool } => {
+                jobs::submit(&environment, tool, Operation::Usage, false, 600_000)
+            }
+            InternalAction::Cleanup {
+                tool,
+                kind,
+                identifier,
+                confirm,
+            } => {
+                if !confirm {
+                    return Err(ManagerError::Rejected(
+                        "confirmation_required",
+                        "confirm the selected storage cleanup",
+                    ));
+                }
+                jobs::submit(
+                    &environment,
+                    tool,
+                    Operation::Cleanup { kind, identifier },
+                    false,
+                    600_000,
+                )
+            }
+            InternalAction::Storage {
+                tool,
+                destination,
+                choice,
+            } => jobs::submit(
+                &environment,
+                tool,
+                Operation::Storage {
+                    destination,
+                    choice,
+                },
+                false,
+                600_000,
+            ),
+            InternalAction::TestNotification => {
+                unraid::notify(
+                    &environment,
+                    "AI CLI Manager test",
+                    "Notification delivery test",
+                    "normal",
+                )?;
+                Ok(json!({"sent":true}))
+            }
             InternalAction::Settings => {
                 use std::io::Read;
                 let mut bytes = Vec::new();
@@ -214,14 +348,14 @@ fn run(arguments: Arguments) -> Result<Value> {
             }
             let reports: Vec<Value> = tools
                 .into_iter()
-                .map(
-                    |tool| match jobs::submit(&environment, tool, operation, false, 600_000) {
+                .map(|tool| {
+                    match jobs::submit(&environment, tool, operation.clone(), false, 600_000) {
                         Ok(receipt) => json!({"tool":tool,"receipt":receipt}),
                         Err(error) => {
                             json!({"tool":tool,"code":error.code(),"error":error.to_string()})
                         }
-                    },
-                )
+                    }
+                })
                 .collect();
             let accepted = reports.iter().any(|report| report.get("receipt").is_some());
             Ok(json!({"jobs":reports,"accepted":accepted}))
@@ -235,7 +369,7 @@ fn main() {
     match run(arguments) {
         Ok(value) => {
             println!("{value}");
-            if value["accepted"] == false {
+            if value["accepted"] == false || value["checks_passed"] == false {
                 std::process::exit(1);
             }
         }

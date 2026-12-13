@@ -1,0 +1,364 @@
+use crate::{
+    domain::{Context, ManagerError, Result, Tool},
+    environment::Environment,
+    generations::timestamp,
+    jobs,
+    process::{self, ProcessIdentity},
+    tools::AgentPersistence,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{self, Read},
+    os::unix::fs::OpenOptionsExt,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+pub(crate) const FILE: &str = ".ai-cli-manager-sessions.json";
+const LIMIT: u64 = 8 * 1024 * 1024;
+const INVALID: ManagerError =
+    ManagerError::Rejected("invalid_sessions", "invalid session metadata");
+#[derive(Deserialize)]
+enum Event {
+    SessionStart,
+    Stop,
+    SessionEnd,
+}
+#[derive(Deserialize)]
+struct Hook {
+    hook_event_name: Event,
+    session_id: String,
+    cwd: String,
+    reason: Option<String>,
+}
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+enum State {
+    Open,
+    Closed,
+    Ended,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Session {
+    session_id: String,
+    cwd: String,
+    last_activity: u64,
+    state: State,
+    boot: String,
+    owner: Option<ProcessIdentity>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Index {
+    #[serde(skip)]
+    expired: bool,
+    version: u8,
+    tool: Tool,
+    sessions: Vec<Session>,
+}
+
+fn valid(id: &str, cwd: &str) -> bool {
+    (1..=128).contains(&id.len())
+        && id.as_bytes()[0].is_ascii_alphanumeric()
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        && cwd.starts_with('/')
+        && cwd.len() <= 4096
+        && !cwd.chars().any(char::is_control)
+}
+fn boot() -> Result<String> {
+    Ok(fs::read_to_string("/proc/sys/kernel/random/boot_id")
+        .context("cannot verify boot identity")?
+        .trim()
+        .to_owned())
+}
+fn location(environment: &Environment, tool: Tool) -> Result<PathBuf> {
+    let state = environment.path("/root").join(tool.persistence().state);
+    if !state
+        .symlink_metadata()
+        .context("cannot inspect live state")?
+        .is_dir()
+    {
+        return Err(INVALID);
+    }
+    Ok(state.join(FILE))
+}
+fn read(environment: &Environment, tool: Tool, days: u16, now: u64) -> Result<Index> {
+    let path = location(environment, tool)?;
+    let flags = rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK;
+    let file = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(flags.bits() as i32)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(Index {
+                expired: false,
+                version: 1,
+                tool,
+                sessions: Vec::new(),
+            });
+        }
+        Err(error) if error.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error()) => {
+            return Err(INVALID);
+        }
+        Err(source) => {
+            return Err(ManagerError::Io {
+                context: "cannot read session metadata",
+                source,
+            });
+        }
+    };
+    let metadata = file.metadata().context("cannot inspect session metadata")?;
+    if !metadata.is_file() || metadata.len() > LIMIT {
+        return Err(INVALID);
+    }
+    let mut bytes = Vec::new();
+    file.take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .context("cannot read session metadata")?;
+    if bytes.len() as u64 > LIMIT {
+        return Err(INVALID);
+    }
+    let mut index: Index = serde_json::from_slice(&bytes)?;
+    let mut ids = std::collections::HashSet::new();
+    if index.version != 1
+        || index.tool != tool
+        || index.sessions.iter().any(|s| {
+            !valid(&s.session_id, &s.cwd) || !ids.insert(&s.session_id) || s.boot.len() != 36
+        })
+    {
+        return Err(INVALID);
+    }
+    let original = index.sessions.len();
+    index.sessions.retain(|session| {
+        session.state == State::Open
+            || now.saturating_sub(session.last_activity) < u64::from(days) * 86400
+    });
+    index.expired = original != index.sessions.len();
+    Ok(index)
+}
+fn lock(environment: &Environment, tool: Tool) -> Result<fs::File> {
+    let path = environment.path(format!("/run/ai-cli-manager/{}-sessions.lock", tool.name()));
+    let until = Instant::now() + Duration::from_millis(250);
+    loop {
+        match jobs::lock_file(&path) {
+            Err(error) if error.code() == "busy" && Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(5))
+            }
+            result => return result,
+        }
+    }
+}
+
+pub(crate) fn observe(environment: &Environment, tool: Tool, days: u16) -> Result<()> {
+    use std::io::IsTerminal;
+    if io::stdin().is_terminal() {
+        return Ok(());
+    }
+    let mut bytes = Vec::new();
+    io::stdin()
+        .take(65537)
+        .read_to_end(&mut bytes)
+        .context("cannot read session hook")?;
+    if bytes.is_empty() {
+        return Ok(());
+    }
+    if bytes.len() > 65536 {
+        return Err(INVALID);
+    }
+    let hook: Hook = serde_json::from_slice(&bytes)?;
+    if !valid(&hook.session_id, &hook.cwd) {
+        return Err(INVALID);
+    }
+    if !environment.path(tool.marker()).is_file() {
+        return Ok(());
+    }
+    let owner = process::agent_ancestor(environment, tool)?;
+    let boot = boot()?;
+    let _lock = lock(environment, tool)?;
+    let now = timestamp()?;
+    let mut index = match read(environment, tool, days, now) {
+        Ok(index) => index,
+        Err(ManagerError::Json(_) | ManagerError::Rejected("invalid_sessions", _)) => {
+            let path = location(environment, tool)?;
+            if !path
+                .symlink_metadata()
+                .context("cannot inspect damaged session index")?
+                .is_file()
+            {
+                return Err(INVALID);
+            }
+            let directory = environment.path("/root/.ai-cli-manager/session-recovery");
+            crate::environment::private_directory(&directory)?;
+            let recovery = tempfile::Builder::new()
+                .prefix(tool.name())
+                .tempdir_in(directory)
+                .context("cannot preserve damaged index")?;
+            fs::rename(path, recovery.path().join("damaged.json"))
+                .context("cannot quarantine damaged index")?;
+            let _preserved = recovery.keep();
+            crate::environment::write_bytes(
+                &environment.path(format!(
+                    "/run/ai-cli-manager/{}-index-recovered",
+                    tool.name()
+                )),
+                b"recovered",
+            )?;
+            read(environment, tool, days, now)?
+        }
+        Err(error) => return Err(error),
+    };
+    let mut cwd = hook.cwd;
+    if let Some(position) = index
+        .sessions
+        .iter()
+        .position(|s| s.session_id == hook.session_id)
+    {
+        let previous = index.sessions.remove(position);
+        if !matches!(hook.hook_event_name, Event::SessionStart)
+            && previous.boot == boot
+            && previous.owner != owner
+            && let Some(previous_owner) = &previous.owner
+            && process::alive(previous_owner)?
+        {
+            return Ok(());
+        }
+        cwd = previous.cwd;
+    }
+    let state = match hook.hook_event_name {
+        Event::SessionStart | Event::Stop => State::Open,
+        Event::SessionEnd
+            if tool == Tool::Claude
+                && matches!(
+                    hook.reason.as_deref(),
+                    Some("clear" | "resume" | "logout" | "prompt_input_exit")
+                ) =>
+        {
+            State::Closed
+        }
+        Event::SessionEnd => State::Ended,
+    };
+    if state == State::Open || days > 0 {
+        index.sessions.insert(
+            0,
+            Session {
+                session_id: hook.session_id,
+                cwd,
+                last_activity: now,
+                state,
+                boot,
+                owner,
+            },
+        );
+    }
+    let bytes = serde_json::to_vec(&index)?;
+    if bytes.len() as u64 > LIMIT {
+        return Err(ManagerError::Rejected(
+            "sessions_full",
+            "session metadata exceeds 8 MiB",
+        ));
+    }
+    write_live(&location(environment, tool)?, &bytes)
+}
+
+pub(crate) const TEMP_PREFIX: &str = ".ai-cli-manager-session-tmp-";
+fn write_live(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let mut staged = tempfile::Builder::new()
+        .prefix(TEMP_PREFIX)
+        .tempfile_in(path.parent().ok_or(INVALID)?)
+        .context("cannot stage session metadata")?;
+    staged
+        .write_all(bytes)
+        .context("cannot write session metadata")?;
+    staged
+        .as_file()
+        .sync_all()
+        .context("cannot sync session metadata")?;
+    staged.persist(path).map_err(|error| ManagerError::Io {
+        context: "cannot publish session metadata",
+        source: error.error,
+    })?;
+    fs::File::open(path.parent().ok_or(INVALID)?)
+        .context("cannot open session directory")?
+        .sync_all()
+        .context("cannot sync session directory")
+}
+
+pub(crate) fn snapshot(environment: &Environment, tool: Tool, destination: &Path) -> Result<()> {
+    let days = environment.settings()?.closed_session_days;
+    let guard = lock(environment, tool)?;
+    let path = location(environment, tool)?;
+    if !crate::tools::entry_exists(&path)? {
+        return Ok(());
+    }
+    let warning = environment.path(format!("/run/ai-cli-manager/{}-index-invalid", tool.name()));
+    let index = match read(environment, tool, days, timestamp()?) {
+        Ok(index) => index,
+        Err(ManagerError::Json(_) | ManagerError::Rejected("invalid_sessions", _)) => {
+            crate::environment::write_bytes(&warning, b"invalid")?;
+            return Ok(());
+        }
+        Err(error) => return Err(error),
+    };
+    if warning.exists() {
+        fs::remove_file(warning).context("cannot clear session index warning")?;
+    }
+    let filtered = serde_json::to_vec(&index)?;
+    if index.expired {
+        write_live(&path, &filtered)?;
+    }
+    drop(guard);
+    crate::environment::replace_bytes(
+        &destination.join(tool.persistence().state).join(FILE),
+        &filtered,
+    )
+}
+
+pub(crate) fn list(environment: &Environment, tool: Tool, offset: u32) -> Result<Value> {
+    let settings = environment.settings()?;
+    if !settings.tool(tool).initialized || !environment.path(tool.marker()).is_file() {
+        return Err(ManagerError::Rejected(
+            "initialization_required",
+            "restore this tool before listing sessions",
+        ));
+    }
+    let boot = boot()?;
+    let index = read(
+        environment,
+        tool,
+        settings.closed_session_days,
+        timestamp()?,
+    )?;
+    let mut rows = Vec::new();
+    for session in index.sessions.iter().skip(offset as usize).take(20) {
+        let state = match session.state {
+            State::Closed => "closed",
+            State::Ended => "ended",
+            State::Open if session.boot != boot => "interrupted",
+            State::Open => match &session.owner {
+                Some(owner) => match process::alive(owner) {
+                    Ok(true) => "running",
+                    Ok(false) => "interrupted",
+                    Err(_) => "unconfirmed",
+                },
+                None => "unconfirmed",
+            },
+        };
+        let command = match tool {
+            Tool::Claude => "claude --resume",
+            Tool::Codex => "codex resume",
+        };
+        rows.push(json!({"session_id":session.session_id,"cwd":session.cwd,"last_activity":session.last_activity,"state":state,
+            "resume":format!("{command} {}",session.session_id)}));
+    }
+    Ok(
+        json!({"schema_version":1,"tool":tool,"sessions":rows,"total":index.sessions.len(),"offset":offset}),
+    )
+}

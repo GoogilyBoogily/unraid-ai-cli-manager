@@ -1,6 +1,6 @@
 Desktop preview for server review. Don't publish this draft as a supported beta yet.
 
-The Rust manager provides immutable backups, SQLite backup/validation, complete standalone packages, explicit per-tool legacy takeover, native settings, and bounded lifecycle handling.
+Run the extracted manager with `preflight --tool all --json` before adoption. The Rust manager saves state through filesystem monitoring, agent hooks and scheduled checks. It validates SQLite snapshots and complete standalone packages, tracks session metadata and reports readiness and pending restarts. Package upgrades verify SHA256 before pausing work.
 
 The shipped vendor target catalog is intentionally empty. Existing valid installations can be adopted, backed up, and restored. Fresh installs and manager updates remain blocked until reviewed targets are added with server evidence.
 

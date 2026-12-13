@@ -9,10 +9,15 @@ function ai_manager_request(array $request, bool $authenticated, string $method,
     }
     $action = $request['action'] ?? null;
     $fields = [
+        'restore-version' => ['tool', 'version', 'confirm'],
+        'usage' => ['tool'], 'cleanup' => ['tool', 'kind', 'identifier', 'confirm'],
+        'storage' => ['tool', 'destination', 'choice'],
         'status' => ['tool'], 'job' => ['identifier'],
         'initialize' => ['tool', 'host_execution_opt_in'],
         'backup' => ['tool'], 'restore' => ['tool'], 'update' => ['tool'],
-        'settings' => ['tool', 'enabled', 'automatic_updates', 'backup_interval_minutes'],
+        'test-notification' => [],
+        'sessions' => ['tool', 'offset'],
+        'settings' => ['closed_session_days', 'diagnostics', 'release_policy', 'defer_while_active', 'save_profile', 'inherit_profile', 'tool', 'enabled', 'automatic_updates', 'backup_interval_minutes'],
     ];
     if (!is_string($action) || !isset($fields[$action]) ||
         array_diff(array_keys($request), array_merge(['action', 'csrf_token'], $fields[$action]))) {
@@ -22,10 +27,13 @@ function ai_manager_request(array $request, bool $authenticated, string $method,
     if ($tool !== null && !in_array($tool, $action === 'status' ? ['claude', 'codex', 'all'] : ['claude', 'codex'], true)) {
         throw new InvalidArgumentException('Invalid tool');
     }
-    foreach (['enabled', 'automatic_updates', 'host_execution_opt_in'] as $field) {
+    foreach (['defer_while_active', 'enabled', 'automatic_updates', 'host_execution_opt_in'] as $field) {
         if (array_key_exists($field, $request) && !is_bool($request[$field])) {
             throw new InvalidArgumentException('Expected a boolean');
         }
+    }
+    if ($action === 'test-notification') {
+        return ['arguments' => ['__internal', 'test-notification'], 'stdin' => ''];
     }
     if ($action === 'job') {
         $identifier = $request['identifier'] ?? null;
@@ -34,18 +42,80 @@ function ai_manager_request(array $request, bool $authenticated, string $method,
         }
         return ['arguments' => ['__internal', 'job', '--identifier', $identifier], 'stdin' => ''];
     }
+    $validVersion = static fn($value): bool => is_string($value) && strlen($value) <= 60 &&
+        preg_match('~\A(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}\z~', $value) === 1;
     if ($action === 'settings') {
         $settings = array_intersect_key($request, array_flip($fields[$action]));
+        if (array_key_exists('closed_session_days', $settings) &&
+            ($tool !== null || !is_int($settings['closed_session_days']) || $settings['closed_session_days'] < 0 || $settings['closed_session_days'] > 365)) {
+            throw new InvalidArgumentException('Invalid session retention');
+        }
+        if (array_key_exists('diagnostics', $settings)) {
+            $options = $settings['diagnostics'];
+            if ($tool !== null || !is_array($options) || count($options) !== 7 ||
+                !is_int($options['size_kib'] ?? null) || $options['size_kib'] < 16 || $options['size_kib'] > 4096 ||
+                !is_int($options['files'] ?? null) || $options['files'] < 1 || $options['files'] > 10) {
+                throw new InvalidArgumentException('Invalid diagnostic settings');
+            }
+            foreach (['saves', 'updates', 'initialization', 'recovery', 'persistent'] as $key) {
+                if (!is_bool($options[$key] ?? null)) throw new InvalidArgumentException('Expected a boolean');
+            }
+        }
+        if ((array_key_exists('save_profile', $settings) && !in_array($settings['save_profile'], ['fast', 'balanced', 'conservative'], true)) ||
+            (array_key_exists('inherit_profile', $settings) && ($tool === null || $settings['inherit_profile'] !== true || isset($settings['save_profile'])))) {
+            throw new InvalidArgumentException('Invalid save profile');
+        }
+        if (array_key_exists('release_policy', $settings)) {
+            $policy = $settings['release_policy'];
+            if ($tool === null || (!in_array($policy, ['latest_stable', 'verified_only'], true) &&
+                !(is_array($policy) && array_keys($policy) === ['pinned'] && $validVersion($policy['pinned'])))) {
+                throw new InvalidArgumentException('Invalid release policy');
+            }
+        }
         if (isset($settings['backup_interval_minutes']) && !in_array($settings['backup_interval_minutes'], [5, 15, 30, 60], true)) {
             throw new InvalidArgumentException('Invalid backup interval');
         }
-        if ($tool === null && (isset($settings['enabled']) || isset($settings['automatic_updates']))) {
+        if ($tool === null && (isset($settings['defer_while_active']) || isset($settings['enabled']) || isset($settings['automatic_updates']))) {
             throw new InvalidArgumentException('Select a tool');
         }
         return ['arguments' => ['__internal', 'settings'], 'stdin' => json_encode($settings, JSON_THROW_ON_ERROR)];
     }
     if (!is_string($tool)) {
         throw new InvalidArgumentException('Select a tool');
+    }
+    if ($action === 'sessions') {
+        $offset = $request['offset'] ?? 0;
+        if (!is_int($offset) || $offset < 0 || $offset > 1000000) throw new InvalidArgumentException('Invalid session offset');
+        return ['arguments' => ['sessions', '--tool', $tool, '--offset', (string)$offset, '--json'], 'stdin' => ''];
+    }
+    if ($action === 'restore-version') {
+        if (($request['confirm'] ?? null) !== true || !$validVersion($request['version'] ?? null)) {
+            throw new InvalidArgumentException('Confirm the configured release');
+        }
+        return ['arguments' => ['__internal', 'restore-version', '--tool', $tool, '--version', $request['version'], '--confirm'], 'stdin' => ''];
+    }
+    if ($action === 'usage') {
+        return ['arguments' => ['__internal', 'usage', '--tool', $tool], 'stdin' => ''];
+    }
+    if ($action === 'cleanup') {
+        $kind = $request['kind'] ?? null;
+        $identifier = $request['identifier'] ?? null;
+        $pattern = $kind === 'legacy' ? '~\Apolicy-[A-Za-z0-9_-]+\.json\z~' : '~\Ageneration-[A-Za-z0-9-]+\z~';
+        if (($request['confirm'] ?? false) !== true || !in_array($kind, ['previous', 'package', 'legacy'], true) ||
+            !is_string($identifier) || strlen($identifier) > 100 || !preg_match($pattern, $identifier)) {
+            throw new InvalidArgumentException('Confirm a single storage item');
+        }
+        return ['arguments' => ['__internal', 'cleanup', '--tool', $tool, '--kind', $kind, '--identifier', $identifier, '--confirm'], 'stdin' => ''];
+    }
+    if ($action === 'storage') {
+        $destination = $request['destination'] ?? null;
+        $choice = $request['choice'] ?? null;
+        if (!is_string($destination) || strlen($destination) > 512 ||
+            !preg_match('~\A/mnt/[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_-][A-Za-z0-9_. -]*){2,}\z~', $destination) ||
+            !in_array($choice, ['move', 'keep-live', 'restore-destination'], true)) {
+            throw new InvalidArgumentException('Invalid storage request');
+        }
+        return ['arguments' => ['__internal', 'storage', '--tool', $tool, '--destination', $destination, '--choice', $choice], 'stdin' => ''];
     }
     if ($action === 'initialize') {
         $arguments = ['__internal', 'initialize', '--tool', $tool];

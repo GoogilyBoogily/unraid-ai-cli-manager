@@ -299,3 +299,124 @@ fn missing_or_escaping_package_helper_cannot_be_committed() {
         );
     }
 }
+
+#[test]
+fn broken_live_codex_keeps_new_sessions_and_restores_cached_helpers() {
+    let fixture = prepared();
+    assert_eq!(complete(&fixture, "backup")["state"], "succeeded");
+    let store = fixture.root().join("mnt/user/appdata/codex");
+    let live = fixture.root().join("root/.codex");
+    fs::rename(
+        live.join("packages/standalone/current/codex-path/rg"),
+        fixture.root().join("held-helper"),
+    )
+    .unwrap();
+    fixture.write("root/.codex/sessions/latest.jsonl", "new conversation");
+    let saved = complete(&fixture, "backup");
+    assert_eq!(saved["state"], "succeeded", "{saved}");
+    assert_eq!(fs::read_dir(store.join("packages")).unwrap().count(), 1);
+    assert!(!store.join("current/root/.codex/packages").exists());
+    for name in [".codex", ".local/bin/codex", ".codex-persist-restored"] {
+        let source = fixture.root().join("root").join(name);
+        fs::rename(&source, source.with_extension("held")).unwrap();
+    }
+    let restored = complete(&fixture, "restore");
+    assert_eq!(restored["state"], "succeeded", "{restored}");
+    assert!(
+        live.join("packages/standalone/current/codex-path/rg")
+            .is_file()
+    );
+    assert_eq!(
+        fs::read_to_string(live.join("sessions/latest.jsonl")).unwrap(),
+        "new conversation"
+    );
+}
+
+#[test]
+fn incremental_codex_saves_never_share_writable_database_files() {
+    use std::os::unix::fs::MetadataExt;
+    let fixture = prepared();
+    let database =
+        rusqlite::Connection::open(fixture.root().join("root/.codex/state.sqlite")).unwrap();
+    database
+        .execute_batch(
+            "PRAGMA journal_mode=WAL; CREATE TABLE sample(value); INSERT INTO sample VALUES(1);",
+        )
+        .unwrap();
+    assert_eq!(complete(&fixture, "backup")["state"], "succeeded");
+    database.execute_batch("UPDATE sample SET value=2").unwrap();
+    assert_eq!(complete(&fixture, "backup")["state"], "succeeded");
+    let store = fixture.root().join("mnt/user/appdata/codex");
+    let prior = store.join("previous/root/.codex/state.sqlite");
+    let latest = store.join("current/root/.codex/state.sqlite");
+    assert_ne!(
+        prior.metadata().unwrap().ino(),
+        latest.metadata().unwrap().ino()
+    );
+    for (path, expected) in [(prior, 1), (latest, 2)] {
+        let snapshot =
+            rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .unwrap();
+        assert_eq!(
+            snapshot
+                .query_row("SELECT value FROM sample", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn missing_committed_database_uses_previous_snapshot() {
+    let fixture = prepared();
+    let path = fixture.root().join("root/.codex/state.sqlite");
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch("CREATE TABLE saved(value); INSERT INTO saved VALUES(42);")
+        .unwrap();
+    for _ in 0..2 {
+        assert_eq!(complete(&fixture, "backup")["state"], "succeeded");
+    }
+    let store = fixture.root().join("mnt/user/appdata/codex");
+    fs::rename(
+        store.join("current/root/.codex/state.sqlite"),
+        fixture.root().join("held-db"),
+    )
+    .unwrap();
+    fs::rename(
+        fixture.root().join("root"),
+        fixture.root().join("held-root"),
+    )
+    .unwrap();
+    fs::create_dir(fixture.root().join("root")).unwrap();
+    assert_eq!(complete(&fixture, "restore")["state"], "succeeded");
+    assert!(path.is_file());
+    let state = rusqlite::Connection::open(path).unwrap();
+    assert_eq!(
+        state
+            .query_row("SELECT value FROM saved", [], |row| row.get::<_, i64>(0))
+            .unwrap(),
+        42
+    );
+}
+
+#[test]
+fn validation_does_not_create_sidecars_inside_committed_state() {
+    let fixture = prepared();
+    let source =
+        rusqlite::Connection::open(fixture.root().join("root/.codex/state.sqlite")).unwrap();
+    source
+        .execute_batch(
+            "PRAGMA journal_mode=WAL; CREATE TABLE state(value); INSERT INTO state VALUES(7);",
+        )
+        .unwrap();
+    assert_eq!(complete(&fixture, "backup")["state"], "succeeded");
+    let report = fixture.wait(&fixture.json(&["__internal", "usage", "--tool", "codex"]));
+    assert_eq!(report["state"], "succeeded", "{report}");
+    let state = fixture
+        .root()
+        .join("mnt/user/appdata/codex/current/root/.codex");
+    for name in ["state.sqlite-wal", "state.sqlite-shm"] {
+        assert!(!state.join(name).exists(), "{name}");
+    }
+}

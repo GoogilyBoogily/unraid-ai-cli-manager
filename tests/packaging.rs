@@ -9,10 +9,20 @@ fn plugin_template_and_icon_are_valid_xml_with_bounded_hooks() {
 import pathlib,xml.etree.ElementTree as E
 root=E.parse('packaging/ai-cli-manager.plg.in').getroot()
 assert root.tag=='PLUGIN' and root.attrib['name']=='ai-cli-manager'
+import subprocess
 files=root.findall('FILE')
+assert root.attrib['min']=='7.3.4' and root.attrib['max'].startswith('7.')
+for f in files:
+    if f.find('INLINE') is not None:
+        subprocess.run(['bash','-n'],input=f.findtext('INLINE'),text=True,check=True)
 package=next(f for f in files if f.find('SHA256') is not None)
 assert package.attrib['Min']=='7.3.4' and package.attrib['Max'].startswith('7.')
 assert package.findtext('SHA256')=='@SHA256@'
+assert 'Run' not in package.attrib
+assert '__internal' not in files[0].findtext('INLINE')
+installer=files[files.index(package)+1].findtext('INLINE')
+assert installer.index('sha256sum --check') < installer.index('__internal upgrade') < installer.index('upgradepkg --install-new')
+assert package.attrib['Name'] in installer
 assert 'releases/download/v@VERSION@' in package.findtext('URL')
 assert E.parse('assets/ai-cli-manager.svg').getroot().tag.endswith('svg')
 for name in ['disks_mounted','stopping','stopping_svcs']:
@@ -41,6 +51,27 @@ entry=next(f for f in root.findall('FILE') if f.find('SHA256') is not None)
 name=pathlib.Path(entry.attrib['Name']).name
 archive=pathlib.Path('dist',name)
 assert hashlib.sha256(archive.read_bytes()).hexdigest()==entry.findtext('SHA256')
+with tempfile.TemporaryDirectory(prefix="manager-installer-",dir="/tmp") as temporary:
+    directory=pathlib.Path(temporary)
+    script=root.findall("FILE")[2].findtext("INLINE")
+    script=script.replace(entry.attrib["Name"],str(directory/"archive")).replace("/usr/local/sbin/ai-cli-manager",str(directory/"manager"))
+    script=script.replace("upgradepkg --install-new",str(directory/"install")+" --install-new")
+    assert "/boot/" not in script and "/usr/local/sbin/ai-cli-manager" not in script and "upgradepkg" not in script
+    for executable in ["manager","install"]:
+        path=directory/executable
+        path.write_text('#!/bin/bash\necho "$*" >> events\nif [[ $1 == --install-new ]]; then exit "$INSTALL_STATUS"; fi\n')
+        path.chmod(0o700)
+    def run_install(code):
+        return subprocess.run(["bash"],input=script,cwd=directory,env={"INSTALL_STATUS":str(code)},text=True,capture_output=True)
+    events=directory/"events"
+    (directory/"archive").write_bytes(b"damaged")
+    assert run_install(0).returncode!=0 and not events.exists()
+    (directory/"archive").write_bytes(archive.read_bytes())
+    for code in [1,0]:
+        events.write_text("")
+        result=run_install(code)
+        assert result.returncode==code, result.stderr
+        assert events.read_text().splitlines()==["__internal upgrade","--install-new "+str(directory/"archive"),"__internal resume"]
 with tarfile.open(archive) as package:
     members=package.getmembers()
     assert all(m.uid==0 and m.gid==0 and not m.issym() and not m.islnk() for m in members)

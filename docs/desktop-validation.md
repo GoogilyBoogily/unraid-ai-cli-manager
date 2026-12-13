@@ -1,5 +1,25 @@
 # Desktop validation
 
+## Desktop verification on 2026-12-12
+
+The local working tree on `feat/desktop-manager` was tested before commit. Run `packaging/verify.sh` on the reviewed commit to reproduce the checks and generate the two release checksums. No production data or remote server was used.
+
+| Check | Result |
+| --- | --- |
+| Rust format and Clippy with warnings denied | Passed for both feature sets |
+| Rust tests with test support | 109 passed |
+| Rust tests without default features | 17 passed |
+| Post-build package tests | 2 passed, including the artifact test deferred in both earlier runs |
+| PHP page and handlers, JavaScript and shell syntax | Passed |
+| Static musl archive, manifest and both checksums | Passed |
+| Local Chromium dashboard with synthetic responses | Passed |
+
+The package test substitutes private temporary paths and mock commands. A corrupt archive never reached shutdown. Both a failed and a successful package replacement called the resume handler. Other fixtures covered read-only adoption checks, conflicting schedules, duplicate cron rollback, restore during cron failure, failed uninstall and overlapping maintenance and array stop.
+
+Independent standalone review used `claude-opus-5-5` before implementation and again after changes. A follow-up review found no confirmed defects in the revised cron rollback, preflight and maintenance admission paths. The review used source and tests. Actual Unraid event ordering, package installation, vendor behavior, authentication and session recovery still require [server validation](server-validation.md).
+
+## Historical baseline
+
 Validated on 2026-11-12. This evidence covers desktop fixtures and package inspection only. Production wasn't installed, migrated, rescheduled, or used as a test target.
 
 ## Environment and results

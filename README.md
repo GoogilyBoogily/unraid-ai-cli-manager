@@ -10,18 +10,44 @@ The approved vendor catalog is empty until real server testing passes. You can a
 
 - Install the plugin, then explicitly Initialize/Adopt each tool. Installation alone enables nothing.
 - Each tool has independent Enabled and Automatic updates settings. Automatic updates defaults ON, with checks at 04:00 server time. Update Now uses the same backend and works with automatic updates OFF.
-- Backups run every 15 minutes by default. Choose 5, 15, 30, or 60 minutes.
-- Live state stays in RAM. Backups use the existing appdata roots, with `current` selecting an immutable completed generation. Keep current and previous generations, plus the retained legacy migration backup.
+- A Rust monitor watches live state with inotify. Periodic saves run every 15 minutes by default. Choose 5, 15, 30, or 60 minutes.
+- Live state stays in RAM. State saves default to the existing appdata roots. Each tool can [switch to a different mounted folder](docs/recovery.md#change-storage). The manager retains the current and previous recovery points and preserves legacy migration data.
 - Disabling a tool pauses scheduled work. It preserves installed tools, saved state, settings, and native updater suppression. It doesn't reactivate UserScripts.
 - Manual vendor update commands remain available. Unknown versions need attention but may continue validated persistence. The manager never automatically downgrades them.
 - Running user sessions aren't killed. A running Codex daemon isn't updated or restarted. Status reports running daemon versions and pending restarts separately.
 
-| Tool | Live state | Persistent root | Launcher |
+| Tool | Live state | Default persistent root | Launcher |
 | --- | --- | --- | --- |
 | Claude Code | `/root/.claude`, `/root/.claude.json` | `/mnt/user/appdata/claude-code` | `/root/.local/bin/claude` |
 | Codex | `/root/.codex` | `/mnt/user/appdata/codex` | `/root/.local/bin/codex` |
 
 Both tools also get `/usr/local/bin` convenience links. No credentials, histories, databases, snapshots, or vendor packages belong on the flash drive. Only manager settings, migration metadata, and the manager's own package live there.
+
+## Choosing a release
+
+The plugin reads the catalog shipped with the installed manager. **Latest stable** selects the highest server-verified release marked stable, falling back to the highest verified version if none is marked. **Highest verified version** takes the highest numeric release in the verified list. **Pin** selects one exact approved release. If that release leaves the catalog, the manager blocks installation until you choose an available release.
+
+**Update Now** and the 04:00 job skip an equal or newer installation. To return to an older configured version, close your sessions and confirm **Restore configured version**. The worker checks your selection again before proceeding. It stages the new release in RAM and retains the previous release. The approved catalog is empty in this preview.
+
+Claude can switch versions for new sessions while existing processes finish on the old executable. Select **Wait for active sessions** to defer the switch. Codex waits for active CLI sessions. Its separate daemon can keep running on the previous version. The manager never closes them. The watchdog retries deferred automatic updates every minute while the array is up. Turning off automatic updates cancels the pending request. Manual requests report active sessions so you can retry when ready.
+
+## When state gets saved
+
+Pick a default profile in Settings. Each agent can inherit that profile or choose its own.
+
+| Profile | Quiet time | Maximum wait during continuous edits | After a hook |
+|---|---:|---:|---:|
+| Fast | 5 seconds | 1 minute | 1 second |
+| Balanced (default) | 30 seconds | 5 minutes | 5 seconds |
+| Conservative | 60 seconds | 10 minutes | 15 seconds |
+
+Credential changes and launcher switches request a save immediately. The monitor follows its save job to completion. Failed saves retry after 5, 15, 30, 60 and 120 seconds, then every five minutes. A successful save resets that delay.
+
+These are scheduling targets. Busy workers, unavailable storage and failed saves can delay persistence. Check the last successful save before restarting. A one-minute watchdog can start the monitor up to three times in five minutes. Periodic saves continue independently.
+
+Initialize/Adopt and restore add command hooks for `SessionStart`, `Stop` and `SessionEnd` to [Claude Code settings](https://code.claude.com/docs/en/hooks) and [Codex hooks.json](https://learn.chatgpt.com/docs/hooks). Review the commands in Codex with `/hooks`. The manager leaves trust decisions to you. The command sends only the tool name to a private local socket. The monitor never needs the conversation payload.
+
+`Active` means the monitor received a signal this boot. Until then, check Codex trust manually. A missing or modified hook shows as `Missing`. Filesystem detection and periodic saves still work. Initialize/Adopt repairs changed options on the exact manager command. Uninstall removes that command from live configuration and keeps unrelated hooks. If a tool is disabled, its hooks stay dormant.
 
 ## Desktop development
 
@@ -29,22 +55,14 @@ Use Rust 1.96.0 and an x86_64 Linux desktop with rsync, PHP CLI, Node.js, Python
 
 ```bash
 rustup target add x86_64-unknown-linux-musl
-cargo fmt --all --check
-cargo clippy --locked --all-targets --features test-support -- -D warnings
-cargo clippy --locked --all-targets --no-default-features -- -D warnings
-cargo test --locked --features test-support
-cargo test --locked --no-default-features
-php -n -l unraid/include/actions.php
-node --check unraid/scripts/settings.js
-packaging/build.sh
-cargo test --locked --features test-support --test packaging -- --include-ignored
+packaging/verify.sh
 ```
 
 If PHP isn't on PATH, set `AI_CLI_MANAGER_PHP` to its CLI executable. For a relocated musl compiler, set `CC_x86_64_unknown_linux_musl` and `CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER` to its wrapper before building.
 
 Fixtures use private temporary roots beneath `/tmp` and synthetic tool packages. `test-support` is required for fixture-root/program overrides. The production build rejects `AI_CLI_MANAGER_TEST_ROOT`, and the package builder checks that guard. Tests don't read or copy production CLI homes. Never package a test-support executable.
 
-`packaging/build.sh` produces `dist/ai-cli-manager-0.1.0-x86_64-1.txz`, `dist/ai-cli-manager.plg`, and `dist/SHA256SUMS`. It checks static ELF linkage, normalizes archive metadata, and embeds the package SHA256 in the manifest. It doesn't bundle vendor CLIs or replace system libraries. Runtime requirements are rsync, curl, mountpoint, bash/sh, logger, and Unraid's notify/update_cron helpers. JSON/TOML parsing, SQLite, locks, and time limits are handled by Rust and privately linked SQLite.
+`packaging/build.sh` produces `dist/ai-cli-manager-0.1.0-x86_64-1.txz`, `dist/ai-cli-manager.plg`, and `dist/SHA256SUMS`. It checks static ELF linkage, normalizes archive metadata, and embeds the package SHA256 in the manifest. Both the manifest and archive are listed in `SHA256SUMS`. CI and the draft release run the same verification script. It doesn't bundle vendor CLIs or replace system libraries. Runtime requirements are rsync, curl, mountpoint, bash/sh, logger, and Unraid's notify/update_cron helpers. JSON/TOML parsing, SQLite, locks, and time limits are handled by Rust and privately linked SQLite.
 
 Actual desktop results and review corrections are recorded in [desktop validation](docs/desktop-validation.md). Release packages retain dependency license/notice texts under `/usr/share/doc/ai-cli-manager/licenses`.
 
@@ -61,13 +79,16 @@ No Docker execution, embedded terminal, or multi-user support is included.
 ## CLI and status
 
 ```bash
+ai-cli-manager preflight --tool all --json
 ai-cli-manager status --tool all --json
 ai-cli-manager backup --tool claude --json
 ai-cli-manager restore --tool codex --json
 ai-cli-manager update --tool all --json
 ```
 
-The supported verbs are `status`, `restore`, `backup`, `install`, and `update`. `install` uses the managed update path after initialization. First-time setup is explicit in Settings. Responses are JSON, including when `--json` is omitted. Long operations return job identifiers, and status exposes each tool's last job. Private `__internal` commands serve hooks and the page and aren't a supported automation interface.
+Use [preflight before adoption](docs/server-validation.md#read-only-preflight). It checks the current host without starting either CLI or changing schedules. For ongoing readiness, use `status` and check `tools.<tool>.accepting_sessions` for every required agent. This describes local readiness. It cannot verify remote credentials or establish that an individual conversation will resume.
+
+The supported verbs are `preflight`, `status`, `sessions`, `restore`, `backup`, `install`, and `update`. `install` uses the managed update path after initialization. First-time setup is explicit in Settings. Responses are JSON, including when `--json` is omitted. Long operations return job identifiers, and status exposes each tool's last job. Private `__internal` commands serve hooks and the page and aren't a supported automation interface.
 
 Status separates disabled, waiting for storage, busy, ready, restart required, and needs attention. A successful installation with failed persistence is a failed job with `installation: succeeded` and `persistence: failed`. It doesn't claim the new version survived reboot. Error messages omit command output, credentials, and user file contents.
 
@@ -90,3 +111,34 @@ CI builds reviewable desktop artifacts. The manual release workflow creates a dr
 [Project](https://github.com/GoogilyBoogily/unraid-ai-cli-manager) · [Support/issues](https://github.com/GoogilyBoogily/unraid-ai-cli-manager/issues) · [Upstream contracts](docs/upstream-contracts.md)
 
 Manager code and original icon are MIT licensed. Vendor CLIs download from official sources and retain their own licenses. This project isn't endorsed by Anthropic, OpenAI, or Lime Technology.
+
+### Readiness and diagnostics
+
+Use `ai-cli-manager status --tool all --json` before launching an external consumer. Check each required tool independently. A tool with unreadable status returns `status_unavailable: true` and refuses session admission. Treat missing fields as unavailable.
+
+- `operational` requires an enabled, initialized tool with a boot marker, a valid live installation and no interrupted migration. `vendor_approved` reports catalog membership independently.
+- `authentication: file_present` means a nonempty credential file exists. Sign-in, external authentication and token validity require terminal verification.
+- `conversation_recovery: state_ready` means live state and a committed recovery point are available. A fallback reports `previous_generation`. Neither proves a specific session can resume.
+- `accepting_sessions` is a conservative local preflight. It also requires local credentials, current policy, idle workers, no stop in progress, no reported errors and no pending restart. Check `restart_reasons` for policy, CLI and daemon changes. Recheck before launch. Monitor errors appear separately because periodic saves continue. Status reserves no resources.
+
+Settings → AI CLI Manager → Notifications and diagnostic logs controls native Unraid alerts. Failures are enabled by default. Repeated delivered failures are suppressed per tool and operation. Recovery notices are opt-in. Use the test button to check routing.
+
+The dashboard shows the latest 32 job events per tool in RAM. Optional persistent worker logs rotate in the private tool storage root as `ai-cli-manager-events-0.jsonl` (newest) through the configured file count. Defaults are three files of 256 KiB each. Reducing limits expires excess files on the next write. Disabling logging leaves existing files in place. Supervisor events, including queued cancellations and worker timeouts, stay in RAM. Only the worker writes persistent logs while its supervisor holds the tool lock. This keeps cancelled jobs from opening storage during shutdown. Log entries contain time, tool, operation category, outcome and error codes. Never attach CLI homes or credentials to a report.
+
+### Session metadata
+
+In Overview, expand **Session metadata** or run `ai-cli-manager sessions --tool claude --offset 0 --json`. Use `codex` for Codex. Each request lists up to 20 sessions, newest observation first. Treat IDs and working directories as private. The normal status response and job diagnostics omit them.
+
+A hook records the session ID, first observed directory, activity time and state in a private RAM index. A boot ID and process identity help distinguish running sessions from interrupted ones. Each agent’s regular save includes the index. **Save State** saves the entire agent. Changes since the last successful save can be lost on power failure.
+
+| State | Meaning |
+| --- | --- |
+| Running | The recorded agent process still exists on this boot. A shared host process can outlive a conversation. |
+| Interrupted | An open record survived a reboot or the observed process exited without an end hook. |
+| Unconfirmed | No agent ancestor could be verified. Check your terminal. |
+| Closed | Claude reported clear, resume, logout or prompt exit. |
+| Ended | The end hook did not establish intent. Codex reports the same reason for several kinds of termination. |
+
+The manager never launches a terminal or replays a task. Check for an existing session and open the original directory before using the copied command. An unavailable directory leaves the record intact. Missing hooks, untrusted hooks and sessions started before adoption can leave gaps. Review Codex trust after the new SessionStart hook is installed.
+
+Configuration keeps closed and ended metadata for 30 days by default. Set 0 for open records only or choose up to 365 days. The list filters expired entries immediately. Hooks and state saves prune them. Previous immutable recovery points retain their original data until rotation. Hook input above 64 KiB and indexes above 8 MiB trigger a warning. A malformed index is excluded from the next save. The next valid hook moves a malformed regular index to a private directory under `/root/.ai-cli-manager/session-recovery` and starts a new index. Review the RAM copy before reboot. Interrupted records stay available regardless of retention. If the index fills, the manager reports a warning and preserves existing records.

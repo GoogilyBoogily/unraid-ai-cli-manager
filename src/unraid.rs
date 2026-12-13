@@ -21,6 +21,11 @@ pub(crate) fn reconcile_cron(environment: &Environment) -> Result<()> {
         {
             continue;
         }
+        if !cron.contains("__internal watchdog") {
+            cron.push_str(
+                "* * * * * /usr/local/sbin/ai-cli-manager __internal watchdog >/dev/null 2>&1\n",
+            );
+        }
         let schedule = if settings.backup_interval_minutes == 60 {
             "0 * * * *".to_owned()
         } else {
@@ -49,51 +54,28 @@ pub(crate) fn reconcile_cron(environment: &Environment) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn notify_job(environment: &Environment, record: &crate::jobs::JobRecord) -> Result<()> {
-    use crate::{domain::JobState, environment::write_json};
-    use serde_json::json;
-    let marker = environment.path(format!(
-        "/run/ai-cli-manager/notification-{}.json",
-        record.tool.name()
-    ));
-    if record.state == JobState::Cancelled {
-        return Ok(());
-    }
-    if record.state == JobState::Succeeded {
-        return write_json(&marker, &json!({"failure":null}));
-    }
-    let failure = record.error_code.as_deref().unwrap_or("job_failed");
-    if let Some(bytes) = read_optional(&marker)? {
-        let previous: serde_json::Value = serde_json::from_slice(&bytes)?;
-        if previous["failure"] == failure && previous["delivery_error"].is_null() {
-            return Ok(());
-        }
-    }
-    let description = format!(
-        "{} operation failed: {}. Open Settings > AI CLI Manager for details.",
-        record.tool.name(),
-        failure
-    );
-    let result = process::run_checked(
+pub(crate) fn notify(
+    environment: &Environment,
+    subject: &str,
+    description: &str,
+    severity: &str,
+) -> Result<()> {
+    process::run_checked(
         environment,
         "notify",
         &[
             "-e".into(),
             "AI CLI Manager".into(),
             "-s".into(),
-            "AI CLI Manager needs attention".into(),
+            subject.into(),
             "-d".into(),
             description.into(),
             "-i".into(),
-            "warning".into(),
+            severity.into(),
         ],
         Instant::now() + Duration::from_secs(3),
-    );
-    write_json(
-        &marker,
-        &json!({"failure":failure,"delivery_error":result.as_ref().err().map(crate::domain::SafeFailure::from)}),
-    )?;
-    result.map(|_| ())
+    )
+    .map(|_| ())
 }
 
 pub(crate) fn event(environment: &Environment, event: &str) -> Result<serde_json::Value> {
@@ -101,36 +83,24 @@ pub(crate) fn event(environment: &Environment, event: &str) -> Result<serde_json
     use serde_json::json;
     match event {
         "disks_mounted" => {
-            if !environment.storage_available()? {
-                return Err(ManagerError::Rejected(
-                    "waiting_for_storage",
-                    "user shares are not mounted",
-                ));
-            }
-            let _admission =
+            let admission =
                 jobs::lock_file(&environment.path("/run/ai-cli-manager/admission.lock"))?;
+            write_bytes(
+                &environment.path("/run/ai-cli-manager/array-started"),
+                b"started",
+            )?;
             let stopping = environment.path("/run/ai-cli-manager/stopping");
             if stopping.exists() {
                 std::fs::remove_file(stopping).context("cannot reset stop admission")?;
             }
             write_bytes(
-                &environment.path("/run/ai-cli-manager/storage-available"),
-                b"available\n",
+                &environment.path("/run/ai-cli-manager/restarts.json"),
+                b"[]",
             )?;
-            use std::os::unix::process::CommandExt;
-            std::process::Command::new(std::env::current_exe().context("cannot locate manager")?)
-                .args(["__internal", "start"])
-                .process_group(0)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .context("cannot enqueue array initialization")?;
-            Ok(json!({"enqueued":true}))
+            drop(admission);
+            enqueue_start()
         }
         "stopping" => {
-            let _admission =
-                jobs::lock_file(&environment.path("/run/ai-cli-manager/admission.lock"))?;
             write_bytes(
                 &environment.path("/run/ai-cli-manager/stopping"),
                 b"stopping\n",
@@ -144,10 +114,47 @@ pub(crate) fn event(environment: &Environment, event: &str) -> Result<serde_json
     }
 }
 
+fn enqueue_start() -> Result<serde_json::Value> {
+    use serde_json::json;
+    use std::os::unix::process::CommandExt;
+    std::process::Command::new(std::env::current_exe().context("cannot locate manager")?)
+        .args(["__internal", "start"])
+        .process_group(0)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .context("cannot enqueue array initialization")?;
+    Ok(json!({"enqueued":true}))
+}
+
+pub(crate) fn resume(environment: &Environment) -> Result<serde_json::Value> {
+    let _shutdown = crate::jobs::lock_file(&environment.path("/run/ai-cli-manager/shutdown.lock"))?;
+    resume_locked(environment)
+}
+
+fn resume_locked(environment: &Environment) -> Result<serde_json::Value> {
+    let marker = environment.path("/run/ai-cli-manager/maintenance");
+    if marker
+        .try_exists()
+        .context("cannot inspect maintenance flag")?
+    {
+        std::fs::remove_file(marker).context("cannot resume manager")?;
+    }
+    if environment.stopping() || !environment.storage_available()? {
+        return Ok(serde_json::json!({"enqueued":false}));
+    }
+    enqueue_start()
+}
+
 pub(crate) fn start(environment: &Environment) -> Result<serde_json::Value> {
     use crate::{domain::Operation, jobs};
     use serde_json::json;
-    reconcile_cron(environment)?;
+    if environment.stopping() {
+        return Ok(json!({"skipped":"stopping"}));
+    }
+    let cron = reconcile_cron(environment);
+
     let settings = environment.settings()?;
     let mut reports = Vec::new();
     for tool in Tool::ALL {
@@ -166,6 +173,14 @@ pub(crate) fn start(environment: &Environment) -> Result<serde_json::Value> {
         &environment.path("/run/ai-cli-manager/start.json"),
         &reports,
     )?;
+    let monitor = crate::monitor::watchdog(environment);
+    crate::environment::write_json(
+        &environment.path("/run/ai-cli-manager/start-errors.json"),
+        &json!({"cron":cron.as_ref().err().map(crate::domain::SafeFailure::from),
+               "monitor":monitor.as_ref().err().map(crate::domain::SafeFailure::from)}),
+    )?;
+    cron?;
+    monitor?;
     Ok(json!({"jobs":reports}))
 }
 
@@ -185,9 +200,51 @@ fn wait_idle(environment: &Environment, deadline: Instant) -> Result<bool> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum StopReason {
+    Array,
+    Upgrade,
+    Uninstall,
+}
+
 pub(crate) fn shutdown(
     environment: &Environment,
     milliseconds: u64,
+    reason: StopReason,
+) -> Result<serde_json::Value> {
+    use crate::{domain::ManagerError, jobs};
+    if !(100..=120_000).contains(&milliseconds) {
+        return Err(ManagerError::Rejected(
+            "invalid_deadline",
+            "shutdown budget must be 100 to 120000 milliseconds",
+        ));
+    }
+    let _shutdown = jobs::lock_file(&environment.path("/run/ai-cli-manager/shutdown.lock"))?;
+    if reason == StopReason::Array {
+        event(environment, "stopping")?;
+    } else {
+        write_bytes(
+            &environment.path("/run/ai-cli-manager/maintenance"),
+            b"maintenance",
+        )?;
+    }
+    let result = drain(
+        environment,
+        Duration::from_millis(milliseconds),
+        reason == StopReason::Uninstall,
+    );
+    if reason != StopReason::Array
+        && let Err(error) = &result
+        && error.code() != "descendants_alive"
+    {
+        resume_locked(environment)?;
+    }
+    result
+}
+
+fn drain(
+    environment: &Environment,
+    budget: Duration,
     uninstall: bool,
 ) -> Result<serde_json::Value> {
     use crate::{
@@ -195,21 +252,32 @@ pub(crate) fn shutdown(
         jobs,
     };
     use serde_json::json;
-    if !(100..=120_000).contains(&milliseconds) {
-        return Err(ManagerError::Rejected(
-            "invalid_deadline",
-            "shutdown budget must be 100 to 120000 milliseconds",
-        ));
-    }
     let started = Instant::now();
-    let budget = Duration::from_millis(milliseconds);
     let deadline = started + budget;
-    let _shutdown = jobs::lock_file(&environment.path("/run/ai-cli-manager/shutdown.lock"))?;
-    event(environment, "stopping")?;
-    for tool in Tool::ALL {
-        jobs::cancel(environment, tool)?;
+    let mut errors = Vec::new();
+    let admission_deadline = started + budget / 6;
+    loop {
+        match jobs::lock_file(&environment.path("/run/ai-cli-manager/admission.lock")) {
+            Ok(_lock) => break,
+            Err(ManagerError::Rejected("busy", _)) if Instant::now() < admission_deadline => {
+                std::thread::sleep(Duration::from_millis(5))
+            }
+            Err(error) => {
+                errors.push(json!({"admission":crate::domain::SafeFailure::from(&error)}));
+                break;
+            }
+        }
     }
-    if !wait_idle(environment, started + budget / 6)? {
+    for tool in Tool::ALL {
+        if let Err(error) = jobs::cancel(environment, tool) {
+            errors.push(json!({"tool":tool,"cancel":crate::domain::SafeFailure::from(&error)}));
+        }
+    }
+    if let Err(error) = crate::monitor::wait_stopped(environment, admission_deadline) {
+        errors.push(json!({"monitor":crate::domain::SafeFailure::from(&error)}));
+    }
+    let backup_deadline = started + budget * 5 / 6;
+    if !wait_idle(environment, backup_deadline)? {
         if !wait_idle(environment, deadline)? {
             return Err(ManagerError::Rejected(
                 "descendants_alive",
@@ -223,17 +291,21 @@ pub(crate) fn shutdown(
     }
     let settings = environment.settings()?;
     let mut reports = Vec::new();
-    let backup_deadline = started + budget * 5 / 6;
     if environment.storage_available()? {
         for tool in Tool::ALL {
             if settings.tool(tool).enabled && settings.tool(tool).initialized {
                 let remaining = backup_deadline
                     .saturating_duration_since(Instant::now())
                     .as_millis() as u64;
-                if remaining < 50 {
-                    break;
-                }
-                reports.push((tool, jobs::final_backup(environment, tool, remaining)));
+                let receipt = if remaining < 50 {
+                    Err(ManagerError::Rejected(
+                        "deadline_exceeded",
+                        "insufficient time to start the final save",
+                    ))
+                } else {
+                    jobs::final_backup(environment, tool, remaining)
+                };
+                reports.push((tool, receipt));
             }
         }
     }
@@ -248,7 +320,6 @@ pub(crate) fn shutdown(
             ));
         }
     }
-    let mut errors = Vec::new();
     for (tool, receipt) in reports {
         match receipt {
             Err(error) => {
@@ -265,15 +336,8 @@ pub(crate) fn shutdown(
             }
         }
     }
+    crate::monitor::wait_stopped(environment, deadline)?;
     process::finish_children(deadline)?;
-    if uninstall {
-        // Empty our own schedule; keep settings and all user/legacy data.
-        write_bytes(
-            &environment.path("/boot/config/plugins/ai-cli-manager/schedule.cron"),
-            b"# ai-cli-manager uninstalled\n",
-        )?;
-        process::run_checked(environment, "update_cron", &[], deadline)?;
-    }
     if !errors.is_empty() {
         crate::environment::write_json(
             &environment.path("/run/ai-cli-manager/shutdown-errors.json"),
@@ -283,6 +347,31 @@ pub(crate) fn shutdown(
             "final_backup_failed",
             "workers drained but one or more final backups failed; inspect shutdown status",
         ));
+    }
+    if uninstall {
+        let mut locks = Vec::new();
+        let mut changes = Vec::new();
+        for tool in Tool::ALL {
+            if settings.tool(tool).initialized {
+                locks.push(jobs::lock_file(&environment.path(tool.lock()))?);
+                changes.extend(crate::hooks::removal(environment, tool)?);
+            }
+        }
+        let _cron = jobs::lock_file(&environment.path("/run/ai-cli-manager/cron.lock"))?;
+        let schedule = environment.path("/boot/config/plugins/ai-cli-manager/schedule.cron");
+        let previous = read_optional(&schedule)?.unwrap_or_default();
+        let result = (|| {
+            crate::configuration::apply_policy(environment, &changes)?;
+            write_bytes(&schedule, b"# ai-cli-manager uninstalled\n")?;
+            process::run_checked(environment, "update_cron", &[], deadline)?;
+            Ok(())
+        })();
+        if let Err(error) = result {
+            let rollback = crate::configuration::rollback_policy(environment, &changes);
+            write_bytes(&schedule, &previous)?;
+            rollback?;
+            return Err(error);
+        }
     }
     Ok(json!({"drained":true,"uninstalled":uninstall}))
 }

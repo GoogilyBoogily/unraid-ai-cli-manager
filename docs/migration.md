@@ -4,6 +4,8 @@ Desktop development doesn't run this migration on production. Use this procedure
 
 ## Before takeover
 
+Run the [read-only preflight](server-validation.md#read-only-preflight) first. The manager expects matching entries for start, a custom `*/15 * * * *` backup and stop. The two copies must agree on those entries. Unrelated entries can differ. Partial installations and unexpected cron commands referencing the owned wrappers block adoption. Avoid editing UserScripts during takeover.
+
 1. Confirm `/mnt/user` is mounted and appdata has room for an additional full copy plus the 64 MiB reserve. Codex state was approximately 1.2 GB on the reference host. Measure the actual installation.
 2. Keep the original persistence scripts and the six wrapper directories. Compare their bytes with the reviewed files under `tests/fixtures/legacy`. A mismatch stops adoption rather than guessing which script is safe.
 3. Let the legacy restore complete. Its boot marker must exist. Keep active CLI sessions running for the migration test, with work you can safely inspect afterward.

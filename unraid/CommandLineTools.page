@@ -3,29 +3,103 @@ Title="AI CLI Manager"
 Icon="terminal"
 ---
 <div id="ai-cli-manager" data-csrf="<?=htmlspecialchars($var['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8')?>">
-<p>Keep root's Claude Code and Codex installations in RAM, with persistent backups in appdata.</p>
+<p>Keep root's Claude Code and Codex installations in RAM, with persistent state on mounted storage.</p>
 <p>Initialize/Adopt explicitly takes over a tool's legacy schedules. Installing this plugin doesn't enable either tool.</p>
 <p><strong>Desktop preview:</strong> actual Unraid and vendor update-policy validation is pending. Fresh installs and manager updates need an approved release target.</p>
-<label for="backup-interval">Backup interval</label>
+<style>
+#ai-cli-manager nav {display:flex;flex-wrap:wrap;gap:.5em;margin:1em 0}
+#ai-cli-manager [aria-pressed=true] {font-weight:bold;border-bottom:3px solid currentColor}
+#ai-cli-manager fieldset {margin:1em 0;padding:1em;min-width:0}
+#ai-cli-manager label {display:inline-block;margin:.4em}
+#ai-cli-manager dl {display:grid;grid-template-columns:minmax(9em,25%) 1fr;gap:.4em}
+#ai-cli-manager dd {overflow-wrap:anywhere;margin:0}
+#ai-cli-manager [hidden] {display:none}
+#ai-cli-manager article {border-top:1px solid;padding:.7em 0;overflow-wrap:anywhere}
+</style>
+<nav aria-label="Manager views">
+<?php foreach (['Overview','Configuration','Storage','Diagnostics'] as $view): ?>
+<button type="button" data-view="<?=$view?>" aria-pressed="<?=$view === 'Overview' ? 'true' : 'false'?>"><?=$view?></button>
+<?php endforeach; ?>
+</nav>
+<div data-panel="Configuration" hidden>
+<label>Closed session metadata (days) <input type="number" required id="retention-days" min="0" max="365"></label>
+<button type="button" id="save-retention">Save retention</button>
+<p>Zero keeps only open and interrupted sessions. Retention never deletes conversations.</p>
+<label>Default save profile <select data-profile><option value="fast">Fast</option><option value="balanced">Balanced</option><option value="conservative">Conservative</option></select></label>
+<label for="backup-interval">Periodic fallback</label>
 <select id="backup-interval"><option value="5">5 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">60 minutes</option></select>
 <button type="button" id="save-interval">Save interval</button>
+</div>
+<details open data-panel="Diagnostics" hidden>
+<summary>Notifications and diagnostic logs</summary>
+<fieldset id="manager-diagnostics" disabled>
+<legend>Unraid notifications</legend>
+<label><input type="checkbox" name="saves"> Save and storage failures</label>
+<label><input type="checkbox" name="updates"> Update failures</label>
+<label><input type="checkbox" name="initialization"> Initialization, migration and restore failures</label>
+<label><input type="checkbox" name="recovery"> Recovery notices</label>
+<button type="button" id="test-notification">Send test notification</button>
+<p>Each tool keeps the latest 32 job results in RAM. Persistent logs rotate separately in each tool’s storage folder.</p>
+<label><input type="checkbox" name="persistent"> Write persistent logs</label>
+<label>KiB per file <input type="number" required name="size_kib" min="16" max="4096"></label>
+<label>Files per tool <input type="number" required name="files" min="1" max="10"></label>
+<button type="button" id="save-diagnostics">Save notification and log settings</button>
+</fieldset>
+</details>
 <div id="manager-message" role="status" aria-live="polite"></div>
 <?php foreach (['claude' => 'Claude Code', 'codex' => 'Codex'] as $tool => $title): ?>
 <fieldset data-tool="<?=$tool?>">
 <legend><?=$title?></legend>
+<div data-panel="Configuration" hidden>
 <label><input type="checkbox" data-setting="enabled"> Enabled</label>
 <label><input type="checkbox" data-setting="automatic_updates"> Automatic updates (daily at 04:00 server time)</label>
+<label>Release policy <select data-release>
+<option value="latest_stable">Latest stable in approved catalog</option>
+<option value="verified_only">Highest verified version</option>
+</select></label>
+<?php if ($tool === 'claude'): ?>
+<label><input type="checkbox" data-setting="defer_while_active"> Wait for active sessions before updating</label>
+<?php else: ?>
+<p>Codex updates wait for CLI sessions. The running daemon stays on its existing version.</p>
+<?php endif; ?>
+<label>Save profile <select data-profile><option value="inherit">Use default</option><option value="fast">Fast</option><option value="balanced">Balanced</option><option value="conservative">Conservative</option></select></label>
+</div>
+<div data-panel="Overview">
 <dl data-status></dl>
+<details data-sessions>
+<summary>Session metadata</summary>
+<p>Open the original directory in your terminal before resuming. Check for a running session first.</p>
+<button type="button" data-page="0">Refresh sessions</button>
+<div data-rows aria-live="polite"></div>
+</details>
+</div>
+<details open data-panel="Diagnostics" hidden><summary>Recent job results</summary><ol data-events></ol></details>
+<details open data-panel="Storage" hidden>
+<summary>Storage usage and location</summary>
+<button type="button" data-action="usage">Measure storage</button>
+<div data-usage></div>
+<p>Stored programs run as root. Choose a trusted private folder inside a mounted share or pool. Its parent must already exist. The original folder stays in place.</p>
+<label>Destination <input type="text" data-destination maxlength="512" size="44" placeholder="/mnt/cache/appdata/agent-state"></label>
+<label>Action <select data-choice>
+<option value="move">Copy to a new folder and switch</option>
+<option value="keep-live">Use an existing folder and save live state there</option>
+<option value="restore-destination">Replace live state with the destination's saved state</option>
+</select></label>
+<button type="button" data-action="storage">Apply storage change</button>
+</details>
+<div data-panel="Overview">
 <?php if ($tool === 'codex'): ?>
 <label><input type="checkbox" data-host-consent> For a fresh Codex installation, configure unsandboxed host execution with on-request approvals.</label>
 <?php endif; ?>
 <p>
 <button type="button" data-action="initialize">Initialize/Adopt</button>
 <button type="button" data-action="restore">Restore</button>
-<button type="button" data-action="backup">Backup Now</button>
+<button type="button" data-action="backup">Save State</button>
 <button type="button" data-action="update">Update Now</button>
+<button type="button" data-action="restore-version" hidden>Restore configured version</button>
 </p>
 <p>Authenticate in an Unraid root terminal: <code><?=$tool === 'claude' ? 'claude' : 'codex login'?></code>. Keep tokens out of this page.</p>
+</div>
 </fieldset>
 <?php endforeach; ?>
 <p>Disabling a tool pauses scheduled operations and preserves its files and native updater policy. Existing processes may need restarting. Running Codex daemons are never restarted here.</p>

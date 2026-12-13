@@ -25,6 +25,7 @@ pub(crate) fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
 enum PolicyFile {
     ClaudeSettings,
     CodexConfiguration,
+    CodexHooks,
     CodexRequirements,
     CodexSelection,
     DaemonSelection,
@@ -33,6 +34,7 @@ impl PolicyFile {
     fn path(self, environment: &Environment) -> PathBuf {
         environment.path(match self {
             Self::ClaudeSettings => "/root/.claude/settings.json",
+            Self::CodexHooks => "/root/.codex/hooks.json",
             Self::CodexConfiguration => "/root/.codex/config.toml",
             Self::CodexRequirements => "/etc/codex/requirements.toml",
             Self::CodexSelection => "/root/.codex/packages/standalone/auto-update-version",
@@ -47,6 +49,20 @@ pub(crate) struct PolicyChange {
     after: Vec<u8>,
 }
 
+impl PolicyChange {
+    pub(crate) fn hooks(tool: Tool, before: Vec<u8>, after: Vec<u8>) -> Self {
+        let file = match tool {
+            Tool::Claude => PolicyFile::ClaudeSettings,
+            Tool::Codex => PolicyFile::CodexHooks,
+        };
+        Self {
+            file,
+            before: Some(before),
+            after,
+        }
+    }
+}
+
 pub(crate) fn plan_policy(
     environment: &Environment,
     tool: Tool,
@@ -56,6 +72,7 @@ pub(crate) fn plan_policy(
         Tool::Claude => &[PolicyFile::ClaudeSettings],
         Tool::Codex => &[
             PolicyFile::CodexConfiguration,
+            PolicyFile::CodexHooks,
             PolicyFile::CodexRequirements,
             PolicyFile::CodexSelection,
             PolicyFile::DaemonSelection,
@@ -82,24 +99,27 @@ pub(crate) fn plan_policy(
         }
         let before = read_optional(&path)?;
         let after = match file {
-            PolicyFile::ClaudeSettings => {
+            PolicyFile::ClaudeSettings | PolicyFile::CodexHooks => {
                 let mut document: Value = match &before {
                     Some(bytes) => serde_json::from_slice(bytes)?,
                     None => json!({}),
                 };
-                let object = document.as_object_mut().ok_or(ManagerError::Rejected(
-                    "invalid_settings",
-                    "Claude settings must be an object",
-                ))?;
-                let environment_values = object
-                    .entry("env")
-                    .or_insert_with(|| json!({}))
-                    .as_object_mut()
-                    .ok_or(ManagerError::Rejected(
+                crate::hooks::install(&mut document, tool)?;
+                if tool == Tool::Claude {
+                    let object = document.as_object_mut().ok_or(ManagerError::Rejected(
                         "invalid_settings",
-                        "Claude env settings must be an object",
+                        "Claude settings must be an object",
                     ))?;
-                environment_values.insert("DISABLE_AUTOUPDATER".to_owned(), json!("1"));
+                    let environment_values = object
+                        .entry("env")
+                        .or_insert_with(|| json!({}))
+                        .as_object_mut()
+                        .ok_or(ManagerError::Rejected(
+                            "invalid_settings",
+                            "Claude env settings must be an object",
+                        ))?;
+                    environment_values.insert("DISABLE_AUTOUPDATER".to_owned(), json!("1"));
+                }
                 serde_json::to_vec_pretty(&document)?
             }
             PolicyFile::CodexConfiguration | PolicyFile::CodexRequirements => {
@@ -187,6 +207,12 @@ pub(crate) fn rollback_policy(environment: &Environment, changes: &[PolicyChange
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SettingsChange {
+    closed_session_days: Option<u16>,
+    diagnostics: Option<crate::diagnostics::Preferences>,
+    release_policy: Option<crate::domain::ReleasePolicy>,
+    defer_while_active: Option<bool>,
+    save_profile: Option<crate::domain::SaveProfile>,
+    inherit_profile: Option<bool>,
     pub(crate) tool: Option<Tool>,
     pub(crate) enabled: Option<bool>,
     pub(crate) automatic_updates: Option<bool>,
@@ -195,6 +221,12 @@ pub(crate) struct SettingsChange {
 
 pub(crate) fn save_settings(environment: &Environment, change: SettingsChange) -> Result<()> {
     let _admission = jobs::lock_file(&environment.path("/run/ai-cli-manager/admission.lock"))?;
+    if environment.stopping() {
+        return Err(ManagerError::Rejected(
+            "stopping",
+            "settings cannot change during shutdown",
+        ));
+    }
     if let Some(tool) = change.tool
         && jobs::active(environment, tool)?
     {
@@ -206,18 +238,63 @@ pub(crate) fn save_settings(environment: &Environment, change: SettingsChange) -
     let _lock = jobs::lock_file(&environment.path("/run/ai-cli-manager/settings.lock"))?;
     let before = environment.settings()?;
     let mut settings = before.clone();
+    if let Some(days) = change.closed_session_days {
+        if change.tool.is_some() {
+            return Err(ManagerError::Rejected(
+                "invalid_settings",
+                "session retention is global",
+            ));
+        }
+        settings.closed_session_days = days;
+    }
+    if let Some(preferences) = change.diagnostics {
+        if change.tool.is_some() {
+            return Err(ManagerError::Rejected(
+                "invalid_settings",
+                "diagnostics are global",
+            ));
+        }
+        settings.diagnostics = preferences;
+    }
+    if change.inherit_profile == Some(true) {
+        let tool = change
+            .tool
+            .filter(|_| change.save_profile.is_none())
+            .ok_or(ManagerError::Rejected(
+                "invalid_settings",
+                "select one agent to inherit the global profile",
+            ))?;
+        settings.tool_mut(tool).save_profile = None;
+    }
+    if let Some(profile) = change.save_profile {
+        if let Some(tool) = change.tool {
+            settings.tool_mut(tool).save_profile = Some(profile);
+        } else {
+            settings.save_profile = profile;
+        }
+    }
     if let Some(interval) = change.backup_interval_minutes {
         settings.backup_interval_minutes = interval;
     }
     if let Some(tool) = change.tool {
         let selected = settings.tool_mut(tool);
+        if let Some(policy) = change.release_policy {
+            selected.release_policy = policy;
+        }
+        if let Some(defer) = change.defer_while_active {
+            selected.defer_while_active = defer;
+        }
         if let Some(enabled) = change.enabled {
             selected.enabled = enabled;
         }
         if let Some(automatic) = change.automatic_updates {
             selected.automatic_updates = automatic;
         }
-    } else if change.enabled.is_some() || change.automatic_updates.is_some() {
+    } else if change.enabled.is_some()
+        || change.automatic_updates.is_some()
+        || change.release_policy.is_some()
+        || change.defer_while_active.is_some()
+    {
         return Err(ManagerError::Rejected(
             "invalid_settings",
             "select a tool before changing tool settings",
@@ -235,6 +312,13 @@ pub(crate) fn save_settings(environment: &Environment, change: SettingsChange) -
         )?;
         crate::unraid::reconcile_cron(environment)?;
         return Err(error);
+    }
+    if let Some(tool) = change.tool
+        && (!settings.tool(tool).enabled
+            || !settings.tool(tool).automatic_updates
+            || settings.tool(tool).release_policy != before.tool(tool).release_policy)
+    {
+        crate::operations::clear_deferred(environment, tool)?;
     }
     Ok(())
 }

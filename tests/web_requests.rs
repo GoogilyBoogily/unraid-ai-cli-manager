@@ -111,3 +111,189 @@ fn web_settings_and_explicit_consent_use_fixed_arguments_and_stdin() {
         ])
     );
 }
+
+#[test]
+fn storage_changes_require_a_specific_tool_destination_and_choice() {
+    let mut request = json!({"action":"storage","tool":"claude","destination":"/mnt/user/appdata/Claude Home","choice":"move","csrf_token":"expected"});
+    assert_eq!(
+        validate(request.clone(), true, "POST", "expected")["arguments"],
+        json!([
+            "__internal",
+            "storage",
+            "--tool",
+            "claude",
+            "--destination",
+            "/mnt/user/appdata/Claude Home",
+            "--choice",
+            "move"
+        ])
+    );
+    for (name, value) in [
+        ("tool", "all"),
+        ("choice", "overwrite"),
+        ("destination", "/boot/appdata/claude"),
+        ("destination", "/mnt/user/appdata/../../boot"),
+        ("destination", "/mnt/user/appdata/Claude;id"),
+    ] {
+        let mut invalid = request.clone();
+        invalid[name] = value.into();
+        assert_eq!(
+            validate(invalid, true, "POST", "expected")["rejected"],
+            true
+        );
+    }
+    request.as_object_mut().unwrap().remove("choice");
+    assert_eq!(
+        validate(request, true, "POST", "expected")["rejected"],
+        true
+    );
+}
+
+#[test]
+fn cleanup_requires_an_explicit_confirmation_and_one_known_item() {
+    let request = json!({"action":"cleanup","tool":"codex","kind":"previous","identifier":"generation-abc","confirm":true,"csrf_token":"expected"});
+    assert_eq!(
+        validate(request.clone(), true, "POST", "expected")["arguments"],
+        json!([
+            "__internal",
+            "cleanup",
+            "--tool",
+            "codex",
+            "--kind",
+            "previous",
+            "--identifier",
+            "generation-abc",
+            "--confirm"
+        ])
+    );
+    for (key, value) in [
+        ("confirm", json!(false)),
+        ("confirm", json!("true")),
+        ("identifier", json!("generation-../current")),
+        ("kind", json!("current")),
+        ("tool", json!("all")),
+    ] {
+        let mut invalid = request.clone();
+        invalid[key] = value;
+        assert_eq!(
+            validate(invalid, true, "POST", "expected")["rejected"],
+            true
+        );
+    }
+}
+
+#[test]
+fn profiles_validate_global_defaults_and_agent_inheritance() {
+    for request in [
+        json!({"action":"settings","save_profile":"balanced","csrf_token":"expected"}),
+        json!({"action":"settings","tool":"claude","inherit_profile":true,"csrf_token":"expected"}),
+    ] {
+        assert_eq!(
+            validate(request, true, "POST", "expected")["arguments"],
+            json!(["__internal", "settings"])
+        );
+    }
+    for request in [
+        json!({"action":"settings","save_profile":"invalid","csrf_token":"expected"}),
+        json!({"action":"settings","inherit_profile":true,"csrf_token":"expected"}),
+        json!({"action":"settings","tool":"codex","inherit_profile":true,"save_profile":"fast","csrf_token":"expected"}),
+    ] {
+        assert_eq!(
+            validate(request, true, "POST", "expected")["rejected"],
+            true
+        );
+    }
+}
+
+#[test]
+fn release_selection_rejects_unconfirmed_or_malformed_versions() {
+    let request = json!({"action":"restore-version","tool":"claude","version":"1.2.3","confirm":true,"csrf_token":"expected"});
+    assert_eq!(
+        validate(request.clone(), true, "POST", "expected")["arguments"],
+        json!([
+            "__internal",
+            "restore-version",
+            "--tool",
+            "claude",
+            "--version",
+            "1.2.3",
+            "--confirm"
+        ])
+    );
+    for (key, value) in [
+        ("version", json!("1.2.3;id")),
+        ("confirm", json!(false)),
+        ("tool", json!("all")),
+    ] {
+        let mut invalid = request.clone();
+        invalid[key] = value;
+        assert_eq!(
+            validate(invalid, true, "POST", "expected")["rejected"],
+            true
+        );
+    }
+    let mut settings = json!({"action":"settings","tool":"codex","release_policy":{"pinned":"1.2.3"},"csrf_token":"expected"});
+    assert_eq!(
+        validate(settings.clone(), true, "POST", "expected")["arguments"],
+        json!(["__internal", "settings"])
+    );
+    settings["release_policy"]["pinned"] = json!("latest");
+    assert_eq!(
+        validate(settings, true, "POST", "expected")["rejected"],
+        true
+    );
+}
+
+#[test]
+fn diagnostics_require_bounded_global_options_and_fixed_test_command() {
+    let check = |body| validate(body, true, "POST", "expected");
+    let request = json!({"action":"settings","csrf_token":"expected","diagnostics":{"saves":true,"updates":false,"initialization":true,"recovery":false,"persistent":true,"size_kib":256,"files":3}});
+    assert_eq!(
+        check(request.clone())["arguments"],
+        json!(["__internal", "settings"])
+    );
+    for (key, value) in [
+        ("saves", json!("true")),
+        ("files", json!(0)),
+        ("size_kib", json!(4097)),
+        ("extra", json!(true)),
+    ] {
+        let mut bad = request.clone();
+        bad["diagnostics"][key] = value;
+        assert_eq!(check(bad)["rejected"], true);
+    }
+    assert_eq!(
+        check(json!({"action":"test-notification","csrf_token":"expected"}))["arguments"],
+        json!(["__internal", "test-notification"])
+    );
+    assert_eq!(
+        check(json!({"action":"test-notification","csrf_token":"expected","description":"custom"}))
+            ["rejected"],
+        true
+    );
+}
+
+#[test]
+fn session_metadata_requires_csrf_one_tool_and_bounded_input() {
+    let check = |body| validate(body, true, "POST", "expected");
+    let request = json!({"action":"sessions","tool":"codex","offset":20,"csrf_token":"expected"});
+    assert_eq!(
+        check(request.clone())["arguments"],
+        json!(["sessions", "--tool", "codex", "--offset", "20", "--json"])
+    );
+    for (key, value) in [
+        ("tool", json!("all")),
+        ("offset", json!(-1)),
+        ("offset", json!("0")),
+        ("csrf_token", json!("wrong")),
+        ("command", json!("other")),
+    ] {
+        let mut bad = request.clone();
+        bad[key] = value;
+        assert_eq!(check(bad)["rejected"], true);
+    }
+    assert_eq!(
+        check(json!({"action":"settings","closed_session_days":366,"csrf_token":"expected"}))["rejected"],
+        true
+    );
+}

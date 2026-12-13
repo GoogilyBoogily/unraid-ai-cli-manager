@@ -17,14 +17,7 @@ jobs:
           sudo apt-get install -y musl-tools rsync php-cli
           rustup toolchain install 1.96.0 --profile minimal --component clippy --component rustfmt --target x86_64-unknown-linux-musl
       - name: Verify and package
-        run: |
-          cargo fmt --all --check
-          cargo clippy --locked --all-targets --features test-support -- -D warnings
-          cargo test --locked --features test-support
-          php -n -l unraid/include/actions.php
-          node --check unraid/scripts/settings.js
-          packaging/build.sh
-          cargo test --locked --features test-support --test packaging -- --include-ignored
+        run: packaging/verify.sh
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: draft-package

@@ -1,5 +1,5 @@
 use crate::{
-    domain::{ManagerError, Result},
+    domain::{Context, ManagerError, Result},
     environment::private_directory,
 };
 use rusqlite::{
@@ -7,6 +7,7 @@ use rusqlite::{
     backup::{Backup, StepResult},
 };
 use std::{
+    os::fd::AsRawFd,
     path::Path,
     thread,
     time::{Duration, Instant},
@@ -72,9 +73,11 @@ fn quick_check(connection: &Connection) -> Result<()> {
 }
 
 pub(crate) fn validate_database(path: &Path) -> Result<()> {
+    let snapshot = std::fs::File::open(path).context("cannot open saved database")?;
+    let uri = format!("file:/proc/self/fd/{}?immutable=1", snapshot.as_raw_fd());
     quick_check(&Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY,
+        uri,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
     )?)
 }
 
