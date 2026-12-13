@@ -1,5 +1,5 @@
 Menu="Utilities"
-Title="AI CLI Manager"
+Title="AI Agent Manager"
 Icon="terminal"
 ---
 <div id="ai-cli-manager" data-csrf="<?=htmlspecialchars($var['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8')?>">

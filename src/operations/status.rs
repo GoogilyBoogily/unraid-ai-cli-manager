@@ -29,16 +29,22 @@ pub(crate) fn status(
     };
     let monitor = health
         .unwrap_or_else(|error| {
-            Some(json!({"claude":{"error":error.code()},"codex":{"error":error.code()}}))
+            Some(Value::Object(
+                Tool::ALL
+                    .into_iter()
+                    .map(|tool| (tool.name().to_owned(), json!({"error":error.code()})))
+                    .collect(),
+            ))
         })
         .unwrap_or_default();
     let mut reports = serde_json::Map::new();
     for tool in selection.tools() {
-        let report=tool_status(environment,tool,&settings,&monitor).unwrap_or_else(|error| json!({
+        let mut report=tool_status(environment,tool,&settings,&monitor).unwrap_or_else(|error| json!({
             "status_unavailable":true,"readiness":"needs_attention","operational":false,
             "accepting_sessions":false,"conversation_recovery":"unavailable","authentication":"unknown",
             "errors":[SafeFailure::from(&error)]
         }));
+        report["capabilities"] = tool.adapter().capabilities();
         reports.insert(tool.name().to_owned(), report);
     }
     Ok(
@@ -166,15 +172,13 @@ fn tool_status(
     let mut daemon_versions = Vec::new();
     let mut running_previous = false;
     for (_, executable) in &processes {
-        if is_daemon(environment, tool, executable) {
+        if let Some(manifest) = daemon_manifest(environment, tool, executable) {
             let mut found = false;
             for ancestor in executable.ancestors().skip(1) {
-                if !ancestor.starts_with(environment.path("/root/.codex/packages")) {
+                if !ancestor.starts_with(environment.path(tool.adapter().process_root)) {
                     break;
                 }
-                if let Some(bytes) =
-                    configuration::read_optional(&ancestor.join("codex-package.json"))?
-                {
+                if let Some(bytes) = configuration::read_optional(&ancestor.join(manifest))? {
                     let metadata: serde_json::Value = serde_json::from_slice(&bytes)?;
                     if let Some(version) = metadata["version"]
                         .as_str()
@@ -190,13 +194,7 @@ fn tool_status(
                 daemon_versions.push("unknown".to_owned());
             }
         } else if let Ok(selected) = environment.path(tool.launcher()).canonicalize() {
-            running_previous |= match tool {
-                Tool::Claude => &selected != executable,
-                Tool::Codex => !selected
-                    .parent()
-                    .and_then(Path::parent)
-                    .is_some_and(|release| executable.starts_with(release)),
-            };
+            running_previous |= !tool.adapter().layout.runs_selected(&selected, executable);
         }
     }
     daemon_versions.sort();
@@ -215,14 +213,18 @@ fn tool_status(
         && restored
         && installed.is_some()
         && !migration_blocked;
-    let credential = environment
-        .path("/root")
-        .join(tool.persistence().credential);
-    let authentication = match credential.metadata() {
-        Ok(metadata) if metadata.is_file() && metadata.len() > 0 => "file_present",
-        Ok(_) => "invalid",
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => "missing_or_external",
-        Err(_) => "unknown",
+    let authentication = match tool
+        .persistence()
+        .credential
+        .map(|file| environment.path("/root").join(file).metadata())
+    {
+        None => "unsupported",
+        Some(result) => match result {
+            Ok(metadata) if metadata.is_file() && metadata.len() > 0 => "file_present",
+            Ok(_) => "invalid",
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => "missing_or_external",
+            Err(_) => "unknown",
+        },
     };
     let recovery = if !operational || !storage || cached["version"].is_null() {
         "unavailable"

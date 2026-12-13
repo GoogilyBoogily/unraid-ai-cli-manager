@@ -283,7 +283,7 @@ fn run(arguments: Arguments) -> Result<Value> {
             InternalAction::TestNotification => {
                 unraid::notify(
                     &environment,
-                    "AI CLI Manager test",
+                    "AI Agent Manager test",
                     "Notification delivery test",
                     "normal",
                 )?;

@@ -22,7 +22,7 @@ pub(crate) fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-enum PolicyFile {
+pub(crate) enum PolicyFile {
     ClaudeSettings,
     CodexConfiguration,
     CodexHooks,
@@ -32,7 +32,7 @@ enum PolicyFile {
     DaemonSettings,
 }
 impl PolicyFile {
-    fn path(self, environment: &Environment) -> PathBuf {
+    pub(crate) fn path(self, environment: &Environment) -> PathBuf {
         environment.path(match self {
             Self::ClaudeSettings => "/root/.claude/settings.json",
             Self::CodexHooks => "/root/.codex/hooks.json",
@@ -52,11 +52,7 @@ pub(crate) struct PolicyChange {
 }
 
 impl PolicyChange {
-    pub(crate) fn hooks(tool: Tool, before: Vec<u8>, after: Vec<u8>) -> Self {
-        let file = match tool {
-            Tool::Claude => PolicyFile::ClaudeSettings,
-            Tool::Codex => PolicyFile::CodexHooks,
-        };
+    pub(crate) fn hooks(file: PolicyFile, before: Vec<u8>, after: Vec<u8>) -> Self {
         Self {
             file,
             before: Some(before),
@@ -127,17 +123,7 @@ pub(crate) fn plan_policy(
     tool: Tool,
     fresh_host_opt_in: bool,
 ) -> Result<Vec<PolicyChange>> {
-    let files: &[PolicyFile] = match tool {
-        Tool::Claude => &[PolicyFile::ClaudeSettings],
-        Tool::Codex => &[
-            PolicyFile::DaemonSettings,
-            PolicyFile::CodexConfiguration,
-            PolicyFile::CodexHooks,
-            PolicyFile::CodexRequirements,
-            PolicyFile::CodexSelection,
-            PolicyFile::DaemonSelection,
-        ],
-    };
+    let files = tool.adapter().policy;
     let mut changes = Vec::new();
     for file in files {
         let path = file.path(environment);
@@ -173,7 +159,7 @@ pub(crate) fn plan_policy(
                     None => json!({}),
                 };
                 crate::hooks::install(&mut document, tool)?;
-                if tool == Tool::Claude {
+                if matches!(file, PolicyFile::ClaudeSettings) {
                     let object = document.as_object_mut().ok_or(ManagerError::Rejected(
                         "invalid_settings",
                         "Claude settings must be an object",

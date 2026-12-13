@@ -116,8 +116,8 @@ fn preserve_live(environment: &Environment, tool: Tool, held: &Path) -> Result<V
         environment.path(tool.launcher()),
         environment.path(format!("/usr/local/bin/{}", tool.name())),
     ];
-    if tool == Tool::Codex {
-        paths.push(environment.path("/root/.local/bin/codex-code-mode-host"));
+    if let Some(helper) = tool.adapter().layout.helper_launcher() {
+        paths.push(environment.path(helper));
     }
     let home = environment.path("/root");
     paths.push(home.join(spec.state));

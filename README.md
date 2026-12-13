@@ -1,10 +1,19 @@
-# Unraid AI CLI Manager
+# Unraid AI Agent Manager
+
+See the [AI Agent Manager roadmap](docs/roadmap.md) for planned milestones and release gates.
 
 One Unraid plugin for root's host-native Claude Code and Codex installations. The backend and its tests are Rust. PHP provides the native Settings page, and shell scripts only enter lifecycle hooks or build packages.
 
 **Pilot build. Server validation is in progress.** Installation and adoption have been exercised on one Unraid 7.4.1 host. The package targets x86_64 Unraid 7.3.4 through major version 7. Unraid 8 and prerelease OS versions are excluded. Compatibility bounds aren't a claim that every accepted version has been tested.
 
-The 0.1.5 pilot approves Claude Code 2.1.332 (stable) and 2.1.346 (highest verified). Review your update policy before upgrading. The next scheduled check can now install an approved Claude release. Existing Codex installations can be adopted and saved. Codex installs and managed updates remain blocked pending [Codex candidate review](docs/server-validation.md).
+The 0.1.6 pilot approves Claude Code 2.1.332 (stable) and 2.1.346 (highest verified). Review your update policy before upgrading. The next scheduled check can now install an approved Claude release. Existing Codex installations can be adopted and saved. Codex installs and managed updates remain blocked pending [Codex candidate review](docs/server-validation.md).
+
+## Adapter capabilities
+
+Each tool in schema 1 status includes a `capabilities` object even when runtime status is unavailable. Its booleans describe support for credential file detection, hooks, session discovery, a manual resume command, daemon detection and side-by-side activation. Check readiness and policy separately. A supported feature can be disabled, unconfigured or awaiting verification.
+For adapters without credential detection, authentication reports `unsupported`. Treat it as unverified. A session without a supported resume command returns `null` for `resume`. Claude and Codex continue returning command strings.
+
+The Settings page and notification event name changed from AI CLI Manager to AI Agent Manager. Update filters matching that text. The plugin ID, URL, executable, schedule files and data paths stay unchanged.
 
 ## Behavior
 
@@ -70,7 +79,7 @@ If PHP isn't on PATH, set `AI_CLI_MANAGER_PHP` to its CLI executable. For a relo
 
 Fixtures use private temporary roots beneath `/tmp` and synthetic tool packages. `test-support` is required for fixture-root/program overrides. The production build rejects `AI_CLI_MANAGER_TEST_ROOT`, and the package builder checks that guard. Tests don't read or copy production CLI homes. Never package a test-support executable.
 
-`packaging/build.sh` produces `dist/ai-cli-manager-0.1.5-x86_64-1.txz`, `dist/ai-cli-manager.plg`, and `dist/SHA256SUMS`. It checks static ELF linkage, normalizes archive metadata, and embeds the package SHA256 in the manifest. Both the manifest and archive are listed in `SHA256SUMS`. CI and the draft release run the same verification script. It doesn't bundle vendor CLIs or replace system libraries. Runtime requirements are rsync, curl, sha256sum, mountpoint, bash/sh, logger, and Unraid's notify/update_cron helpers. JSON/TOML parsing, SQLite, locks, and time limits are handled by Rust and privately linked SQLite.
+`packaging/build.sh` produces `dist/ai-cli-manager-0.1.6-x86_64-1.txz`, `dist/ai-cli-manager.plg`, and `dist/SHA256SUMS`. It checks static ELF linkage, normalizes archive metadata, and embeds the package SHA256 in the manifest. Both the manifest and archive are listed in `SHA256SUMS`. CI and the draft release run the same verification script. It doesn't bundle vendor CLIs or replace system libraries. Runtime requirements are rsync, curl, sha256sum, mountpoint, bash/sh, logger, and Unraid's notify/update_cron helpers. JSON/TOML parsing, SQLite, locks, and time limits are handled by Rust and privately linked SQLite.
 
 Actual desktop results and review corrections are recorded in [desktop validation](docs/desktop-validation.md). Release packages retain dependency license/notice texts under `/usr/share/doc/ai-cli-manager/licenses`.
 
@@ -78,7 +87,7 @@ Actual desktop results and review corrections are recorded in [desktop validatio
 
 First review the pushed source and [server validation gates](docs/server-validation.md) on the server. Don't install a desktop artifact as if it had passed those gates.
 
-After supervised validation and a reviewed beta release, install the published raw `ai-cli-manager.plg` URL through Unraid Plugins > Install Plugin. The release's root manifest must reference its immutable release package and checksum. Open Settings > User Utilities > AI CLI Manager, then follow [migration](docs/migration.md) for an existing UserScripts setup. The Plugin Manager post-hook reconciles cron after registration, and array start/settings changes reconcile it again.
+After supervised validation and a reviewed beta release, install the published raw `ai-cli-manager.plg` URL through Unraid Plugins > Install Plugin. The release's root manifest must reference its immutable release package and checksum. Open Settings > User Utilities > AI Agent Manager, then follow [migration](docs/migration.md) for an existing UserScripts setup. The Plugin Manager post-hook reconciles cron after registration, and array start/settings changes reconcile it again.
 
 Authenticate in a root terminal using `claude` or `codex login`. The settings page never asks for tokens. Existing credentials and user configuration are retained. Fresh Codex installs leave execution policy alone unless you explicitly select unsandboxed host execution with on-request approvals. The documented initramfs sandbox limitation still needs testing on Unraid.
 
@@ -129,7 +138,7 @@ Use `ai-cli-manager status --tool all --json` before launching an external consu
 - `conversation_recovery: state_ready` means live state and a committed recovery point are available. A fallback reports `previous_generation`. Neither proves a specific session can resume.
 - `accepting_sessions` is a conservative local preflight. It also requires local credentials, current policy, idle workers, no stop in progress, no reported errors and no pending restart. Check `restart_reasons` for policy, CLI and daemon changes. Recheck before launch. Monitor errors appear separately because periodic saves continue. Status reserves no resources.
 
-Settings → AI CLI Manager → Notifications and diagnostic logs controls native Unraid alerts. Failures are enabled by default. Repeated delivered failures are suppressed per tool and operation. Recovery notices are opt-in. Use the test button to check routing.
+Settings → AI Agent Manager → Notifications and diagnostic logs controls native Unraid alerts. Failures are enabled by default. Repeated delivered failures are suppressed per tool and operation. Recovery notices are opt-in. Use the test button to check routing.
 
 The dashboard shows the latest 32 job events per tool in RAM. Optional persistent worker logs rotate in the private tool storage root as `ai-cli-manager-events-0.jsonl` (newest) through the configured file count. Defaults are three files of 256 KiB each. Reducing limits expires excess files on the next write. Disabling logging leaves existing files in place. Supervisor events, including queued cancellations and worker timeouts, stay in RAM. Only the worker writes persistent logs while its supervisor holds the tool lock. This keeps cancelled jobs from opening storage during shutdown. Log entries contain time, tool, operation category, outcome and error codes. Never attach CLI homes or credentials to a report.
 

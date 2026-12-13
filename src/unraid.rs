@@ -77,7 +77,7 @@ pub(crate) fn notify(
         "notify",
         &[
             "-e".into(),
-            "AI CLI Manager".into(),
+            "AI Agent Manager".into(),
             "-s".into(),
             subject.into(),
             "-d".into(),

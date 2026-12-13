@@ -294,3 +294,31 @@ fn resuming_an_upgrade_cannot_override_an_array_stop() {
     assert!(!blocked.status.success());
     assert!(String::from_utf8_lossy(&blocked.stderr).contains("stopping"));
 }
+
+#[test]
+fn upgrade_preserves_existing_settings_schedules_and_conversation() {
+    let fixture = prepared();
+    let config = fixture.root().join("boot/config/plugins/ai-cli-manager");
+    let settings = fs::read(config.join("settings.json")).unwrap();
+    let cron = fs::read(config.join("schedule.cron")).unwrap();
+    let session = "root/.claude/projects/test/session.jsonl";
+    fixture.write(session, "work in progress");
+    fixture.json(&["__internal", "upgrade"]);
+    assert_eq!(fixture.json(&["__internal", "resume"])["enqueued"], true);
+    let runtime = fixture.root().join("run/ai-cli-manager");
+    until(|| runtime.join("start.json").exists() && runtime.join("monitor.json").exists());
+    until(|| {
+        let status = fixture.json(&["status", "--tool", "claude"]);
+        status["tools"]["claude"]["operation"] == "idle"
+            && status["tools"]["claude"]["monitor"]["watching"] == true
+    });
+    assert_eq!(settings, fs::read(config.join("settings.json")).unwrap());
+    assert_eq!(cron, fs::read(config.join("schedule.cron")).unwrap());
+    for dir in ["", "mnt/user/appdata/claude-code/current/"] {
+        assert_eq!(
+            fs::read_to_string(fixture.root().join(format!("{dir}{session}"))).unwrap(),
+            "work in progress"
+        );
+    }
+    fixture.json(&["__internal", "shutdown", "--budget-milliseconds", "6000"]);
+}

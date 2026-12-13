@@ -285,12 +285,12 @@ fn notify_job(environment: &Environment, record: &JobRecord) -> Result<()> {
             "warning"
         };
         let subject = if recovered {
-            "AI CLI Manager recovered"
+            "AI Agent Manager recovered"
         } else {
-            "AI CLI Manager needs attention"
+            "AI Agent Manager needs attention"
         };
         let description = format!(
-            "{} {kind}: {}. Open Settings > AI CLI Manager for details.",
+            "{} {kind}: {}. Open Settings > AI Agent Manager for details.",
             record.tool.name(),
             failure.unwrap_or("recovered")
         );

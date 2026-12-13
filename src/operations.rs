@@ -170,10 +170,7 @@ fn install_candidate(
     let home = staging.path().join("home");
     private_directory(&home)?;
     let installer = staging.path().join("installer.sh");
-    let url = match tool {
-        Tool::Claude => "https://claude.ai/install.sh",
-        Tool::Codex => "https://chatgpt.com/codex/install.sh",
-    };
+    let source = &tool.adapter().installer;
     let download: Vec<OsString> = [
         "--disable",
         "--proto-redir",
@@ -193,7 +190,10 @@ fn install_candidate(
     ]
     .into_iter()
     .map(OsString::from)
-    .chain([installer.as_os_str().to_os_string(), OsString::from(url)])
+    .chain([
+        installer.as_os_str().to_os_string(),
+        OsString::from(source.url),
+    ])
     .collect();
     process::run_checked(
         environment,
@@ -214,13 +214,13 @@ fn install_candidate(
         ));
     }
     let mut arguments = vec![installer.as_os_str().to_os_string()];
-    if tool == Tool::Codex {
-        arguments.push(OsString::from("--release"));
+    if let Some(flag) = source.version_flag {
+        arguments.push(OsString::from(flag));
     }
     arguments.push(OsString::from(&target.version));
     let output = process::run_path(
         environment,
-        &environment.program(if tool == Tool::Claude { "bash" } else { "sh" })?,
+        &environment.program(source.shell)?,
         &arguments,
         deadline,
         None,
@@ -241,17 +241,10 @@ fn install_candidate(
     }
     tools::probe_version(environment, &home, &selection, deadline)?;
     let live = environment.path("/root");
-    let release = match tool {
-        Tool::Claude => selection.relative_executable.as_path(),
-        Tool::Codex => selection
-            .relative_executable
-            .parent()
-            .and_then(Path::parent)
-            .ok_or(ManagerError::Rejected(
-                "invalid_package",
-                "missing release directory",
-            ))?,
-    };
+    let release = tool
+        .adapter()
+        .layout
+        .release(&selection.relative_executable)?;
     let destination = live.join(release);
     let mut directory = live.clone();
     for component in release.parent().expect("release parent").iter() {
@@ -319,15 +312,22 @@ pub(crate) fn schedule_update(environment: &Environment, tool: Tool) -> Result<s
     }
 }
 
-fn is_daemon(environment: &Environment, tool: Tool, executable: &Path) -> bool {
-    tool == Tool::Codex
-        && executable.starts_with(environment.path("/root/.codex/packages/app-server-daemon"))
+fn daemon_manifest(
+    environment: &Environment,
+    tool: Tool,
+    executable: &Path,
+) -> Option<&'static str> {
+    tool.adapter()
+        .daemon
+        .as_ref()
+        .filter(|daemon| executable.starts_with(environment.path(daemon.root)))
+        .map(|daemon| daemon.manifest)
 }
 
 fn active_sessions(environment: &Environment, tool: Tool) -> Result<bool> {
     Ok(tools::running_processes(environment, tool)?
         .iter()
-        .any(|(_, executable)| !is_daemon(environment, tool, executable)))
+        .any(|(_, executable)| daemon_manifest(environment, tool, executable).is_none()))
 }
 
 pub(crate) fn retry_deferred(environment: &Environment, tool: Tool) -> Result<()> {
@@ -346,7 +346,7 @@ pub(crate) fn retry_deferred(environment: &Environment, tool: Tool) -> Result<()
     {
         return Ok(());
     }
-    if (tool == Tool::Claude && !selected.defer_while_active)
+    if !tool.adapter().wait_for_idle(selected.defer_while_active)
         || !active_sessions(environment, tool)?
     {
         schedule_update(environment, tool)?;
@@ -425,7 +425,7 @@ fn update(
             json!({"version":current.version,"reason":"same_or_newer_version"}),
         ));
     }
-    let wait_for_idle = restore || selected.defer_while_active || tool == Tool::Codex;
+    let wait_for_idle = restore || tool.adapter().wait_for_idle(selected.defer_while_active);
     if wait_for_idle && active_sessions(environment, tool)? {
         return defer_update(environment, tool, automatic, &target);
     }

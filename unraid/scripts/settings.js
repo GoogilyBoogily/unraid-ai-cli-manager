@@ -138,6 +138,7 @@
           section.querySelector('[data-rows]').replaceChildren();
           return;
         }
+        section.querySelector('[data-sessions]').hidden = tool.capabilities?.session_discovery === false;
         section.querySelector('[data-page]').disabled = !tool.settings.initialized;
         section.querySelectorAll('[data-destination], [data-choice]').forEach(control => { control.disabled = false; });
         for (const item of tool.events) {
@@ -179,7 +180,7 @@
         if (tool.session_recovered) field(notices, 'Session recovery', 'A damaged index was preserved in RAM. Review it before reboot.');
         if (tool.session_warning) field(notices, 'Session metadata', 'Tracking failed. Check the index and hook input before recovery.');
         field(list, 'Operational', tool.operational ? 'Yes' : 'No');
-        field(tool.authentication === 'file_present' ? list : notices, 'Authentication', {file_present: 'Credential file present, sign-in unverified', missing_or_external: 'No local credential file. Check terminal sign-in.', invalid: 'Invalid credential file', unknown: 'Unknown'}[tool.authentication]);
+        field(tool.authentication === 'file_present' ? list : notices, 'Authentication', {file_present: 'Credential file present, sign-in unverified', missing_or_external: 'No local credential file. Check terminal sign-in.', invalid: 'Invalid credential file', unsupported: 'Unsupported', unknown: 'Unknown'}[tool.authentication]);
         field(list, 'Conversation state', {state_ready: 'Ready for a resume attempt', previous_generation: 'Previous recovery point', unavailable: 'Unavailable'}[tool.conversation_recovery]);
         field(tool.accepting_sessions ? list : notices, 'Accepting new sessions', tool.accepting_sessions ? 'Yes' : 'Wait or review status');
         field(list, 'Installed release', tool.vendor_approved ? 'Approved' : 'Outside approved catalog');
@@ -251,6 +252,7 @@
         field(info, 'Last observed', date(entry.last_activity) + ' · ' + entry.state);
         card.append(info);
         for (const [label, value] of [['ID', entry.session_id], ['directory', entry.cwd], ['resume command', entry.resume]]) {
+          if (value == null) continue;
           control(card, 'Copy ' + label, async () => {
             try {
               await navigator.clipboard.writeText(value);

@@ -293,8 +293,7 @@ impl Watches {
                     && tool
                         .persistence()
                         .credential
-                        .rsplit('/')
-                        .next()
+                        .and_then(|file| file.rsplit('/').next())
                         .is_some_and(|file| file.as_bytes() == name));
             dirty = true;
             rebuild |= event.events().intersects(

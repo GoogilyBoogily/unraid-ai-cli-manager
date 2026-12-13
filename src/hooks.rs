@@ -4,16 +4,7 @@ use crate::{
     environment::Environment,
 };
 use serde_json::{Value, json};
-use std::path::PathBuf;
-
 const EVENTS: [&str; 3] = ["SessionStart", "Stop", "SessionEnd"];
-
-fn path(environment: &Environment, tool: Tool) -> PathBuf {
-    environment.path(match tool {
-        Tool::Claude => "/root/.claude/settings.json",
-        Tool::Codex => "/root/.codex/hooks.json",
-    })
-}
 
 fn group(tool: Tool) -> Value {
     json!({"hooks":[{"type":"command","command":format!("/usr/local/sbin/ai-cli-manager __internal signal --tool {} >/dev/null",tool.name()),"timeout":2}]})
@@ -37,6 +28,9 @@ fn remove_owned(groups: &mut Vec<Value>, owned: &Value) -> bool {
 }
 
 pub(crate) fn install(document: &mut Value, tool: Tool) -> Result<()> {
+    if tool.adapter().hooks.is_none() {
+        return Ok(());
+    }
     let invalid = || ManagerError::Rejected("invalid_settings", "unexpected hook configuration");
     let hooks = document
         .as_object_mut()
@@ -59,7 +53,10 @@ pub(crate) fn install(document: &mut Value, tool: Tool) -> Result<()> {
 }
 
 pub(crate) fn health(environment: &Environment, tool: Tool) -> Result<&'static str> {
-    let Some(bytes) = read_optional(&path(environment, tool))? else {
+    let Some(hooks) = &tool.adapter().hooks else {
+        return Ok("Unsupported");
+    };
+    let Some(bytes) = read_optional(&hooks.file.path(environment))? else {
         return Ok("Missing");
     };
     let document: Value = serde_json::from_slice(&bytes)?;
@@ -79,7 +76,7 @@ pub(crate) fn health(environment: &Environment, tool: Tool) -> Result<&'static s
         .exists()
     {
         Ok("Active")
-    } else if tool == Tool::Codex {
+    } else if hooks.requires_trust {
         Ok("Awaiting trust")
     } else {
         Ok("Configured")
@@ -90,7 +87,11 @@ pub(crate) fn removal(
     environment: &Environment,
     tool: Tool,
 ) -> Result<Option<crate::configuration::PolicyChange>> {
-    let file = path(environment, tool);
+    let Some(hooks) = &tool.adapter().hooks else {
+        return Ok(None);
+    };
+    let policy_file = hooks.file;
+    let file = policy_file.path(environment);
     let Some(before) = read_optional(&file)? else {
         return Ok(None);
     };
@@ -126,7 +127,7 @@ pub(crate) fn removal(
         return Ok(None);
     }
     Ok(Some(crate::configuration::PolicyChange::hooks(
-        tool,
+        policy_file,
         before,
         serde_json::to_vec_pretty(&document)?,
     )))

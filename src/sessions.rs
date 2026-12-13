@@ -158,6 +158,9 @@ fn lock(environment: &Environment, tool: Tool) -> Result<fs::File> {
 
 pub(crate) fn observe(environment: &Environment, tool: Tool, days: u16) -> Result<()> {
     use std::io::IsTerminal;
+    let Some(hooks) = &tool.adapter().hooks else {
+        return Ok(());
+    };
     if io::stdin().is_terminal() {
         return Ok(());
     }
@@ -234,11 +237,10 @@ pub(crate) fn observe(environment: &Environment, tool: Tool, days: u16) -> Resul
     let state = match hook.hook_event_name {
         Event::SessionStart | Event::Stop => State::Open,
         Event::SessionEnd
-            if tool == Tool::Claude
-                && matches!(
-                    hook.reason.as_deref(),
-                    Some("clear" | "resume" | "logout" | "prompt_input_exit")
-                ) =>
+            if hook
+                .reason
+                .as_deref()
+                .is_some_and(|reason| hooks.close_reasons.contains(&reason)) =>
         {
             State::Closed
         }
@@ -351,12 +353,9 @@ pub(crate) fn list(environment: &Environment, tool: Tool, offset: u32) -> Result
                 None => "unconfirmed",
             },
         };
-        let command = match tool {
-            Tool::Claude => "claude --resume",
-            Tool::Codex => "codex resume",
-        };
+        let command = tool.adapter().hooks.as_ref().and_then(|hooks| hooks.resume);
         rows.push(json!({"session_id":session.session_id,"cwd":session.cwd,"last_activity":session.last_activity,"state":state,
-            "resume":format!("{command} {}",session.session_id)}));
+            "resume":command.map(|prefix| format!("{prefix} {}",session.session_id))}));
     }
     Ok(
         json!({"schema_version":1,"tool":tool,"sessions":rows,"total":index.sessions.len(),"offset":offset}),

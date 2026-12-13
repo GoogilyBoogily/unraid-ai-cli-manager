@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.6 — AI Agent Manager
+
+- Rename the Settings page and notification labels. Update filters matching the old display name. Plugin paths and executable names stay the same.
+- Report adapter capabilities in schema 1 status. Keep the existing Claude and Codex release policies.
+
 ## 0.1.5 — Claude pilot targets
 
 - Enable Claude Code 2.1.332 on the stable channel and 2.1.346 for highest verified. Check automatic update settings before upgrading. Codex stays gated.

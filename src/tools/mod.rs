@@ -1,3 +1,4 @@
+mod adapter;
 mod persistence;
 use crate::{
     domain::{Context, ManagerError, Result, Tool},
@@ -126,37 +127,7 @@ pub(crate) fn inspect_root(root: &Path, tool: Tool) -> Result<PackageSelection> 
             )
         })?
         .to_owned();
-    let version = match tool {
-        Tool::Claude => selected
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or(ManagerError::Rejected(
-                "invalid_package",
-                "Claude version filename is invalid",
-            ))?
-            .to_owned(),
-        Tool::Codex => {
-            let package =
-                selected
-                    .parent()
-                    .and_then(Path::parent)
-                    .ok_or(ManagerError::Rejected(
-                        "invalid_package",
-                        "Codex package root is missing",
-                    ))?;
-            let metadata: serde_json::Value = serde_json::from_slice(
-                &fs::read(package.join("codex-package.json"))
-                    .context("Codex package metadata is missing")?,
-            )?;
-            metadata["version"]
-                .as_str()
-                .ok_or(ManagerError::Rejected(
-                    "invalid_package",
-                    "Codex package version is missing",
-                ))?
-                .to_owned()
-        }
-    };
+    let version = tool.adapter().layout.version(&selected)?;
     let selection = PackageSelection {
         version,
         relative_executable,
@@ -273,10 +244,7 @@ pub(crate) fn validate_package(
             "unsafe package selection",
         ));
     }
-    let package_root = match tool {
-        Tool::Claude => root.join(".local/share/claude/versions"),
-        Tool::Codex => root.join(".codex/packages/standalone/releases"),
-    };
+    let package_root = root.join(tool.adapter().releases);
     let package_root = package_root
         .canonicalize()
         .context("package releases are missing")?;
@@ -300,64 +268,7 @@ pub(crate) fn validate_package(
             "package selection escapes managed releases",
         ));
     }
-    if (tool == Tool::Claude
-        && binary.file_name() != Some(std::ffi::OsStr::new(&selection.version)))
-        || (tool == Tool::Codex && !binary.ends_with("bin/codex"))
-    {
-        return Err(ManagerError::Rejected(
-            "invalid_package",
-            "executable does not match the package selection",
-        ));
-    }
-    executable(&binary)?;
-    if tool == Tool::Codex {
-        let release = binary
-            .parent()
-            .and_then(Path::parent)
-            .ok_or(ManagerError::Rejected(
-                "invalid_package",
-                "invalid Codex package layout",
-            ))?;
-        let metadata: serde_json::Value = serde_json::from_slice(
-            &fs::read(release.join("codex-package.json"))
-                .context("Codex package manifest is missing")?,
-        )?;
-        if metadata["layoutVersion"] != 1
-            || metadata["entrypoint"] != "bin/codex"
-            || metadata["version"] != selection.version
-        {
-            return Err(ManagerError::Rejected(
-                "invalid_package",
-                "unsupported Codex package layout or version",
-            ));
-        }
-        for relative in [
-            "bin/codex-code-mode-host",
-            "codex-path/rg",
-            "codex-resources/bwrap",
-        ] {
-            let helper = release
-                .join(relative)
-                .canonicalize()
-                .context("required Codex helper is missing")?;
-            if !helper.starts_with(release) {
-                return Err(ManagerError::Rejected(
-                    "invalid_package",
-                    "Codex helper escapes its package",
-                ));
-            }
-            executable(&helper)?;
-        }
-        if let Some(server) = metadata["execServer"].as_str() {
-            if server != "bin/codex-exec-server" {
-                return Err(ManagerError::Rejected(
-                    "invalid_package",
-                    "unsupported Codex exec server layout",
-                ));
-            }
-            executable(&release.join(server))?;
-        }
-    }
+    tool.adapter().layout.validate(&binary, selection)?;
     let tree = directory
         .canonicalize()
         .context("cannot resolve selected package")?;
@@ -821,24 +732,9 @@ pub(crate) fn install_launchers(
         &launcher,
         &environment.path(format!("/usr/local/bin/{}", tool.name())),
     )?;
-    if tool == Tool::Claude {
-        replace_link(&executable, &launcher)?;
-    } else {
-        let release = executable
-            .parent()
-            .and_then(Path::parent)
-            .ok_or(ManagerError::Rejected(
-                "invalid_package",
-                "Codex release directory is missing",
-            ))?;
-        let current = environment.path("/root/.codex/packages/standalone/current");
-        replace_link(
-            &current.join("bin/codex-code-mode-host"),
-            &environment.path("/root/.local/bin/codex-code-mode-host"),
-        )?;
-        replace_link(&current.join("bin/codex"), &launcher)?;
-        replace_link(release, &current)?;
-    }
+    tool.adapter()
+        .layout
+        .activate(environment, &executable, &launcher)?;
     if inspect_live(environment, tool)? != *selection {
         return Err(ManagerError::Rejected(
             "selection_changed",
@@ -901,10 +797,7 @@ pub(crate) fn running_processes(
     environment: &Environment,
     tool: Tool,
 ) -> Result<Vec<(crate::process::ProcessIdentity, PathBuf)>> {
-    let prefix = match tool {
-        Tool::Claude => environment.path("/root/.local/share/claude"),
-        Tool::Codex => environment.path("/root/.codex/packages"),
-    };
+    let prefix = environment.path(tool.adapter().process_root);
     let mut processes = Vec::new();
     for entry in fs::read_dir("/proc").context("cannot inspect active tool processes")? {
         let entry = entry.context("cannot inspect process entry")?;

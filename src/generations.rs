@@ -372,7 +372,9 @@ fn same_credential(left: &Path, right: &Path) -> Result<bool> {
 }
 
 fn record_authentication(root: &Path, manifest: &Manifest) -> Result<()> {
-    let credential = manifest.tool.persistence().credential;
+    let Some(credential) = manifest.tool.persistence().credential else {
+        return Ok(());
+    };
     let generations = root.join("generations");
     let current = generations
         .join(&manifest.generation_identifier)
@@ -954,12 +956,11 @@ fn stage_restore(
     let temporary = tempfile::tempdir_in(environment.path("/root/.ai-cli-manager"))
         .context("cannot stage RAM restore")?;
     let candidate = temporary.path().join("root");
-    let credential_exclusion = format!("/{}", spec.credential);
-    let exclusions = if require_sign_in {
-        vec![credential_exclusion.as_str()]
-    } else {
-        Vec::new()
-    };
+    let credential_exclusion = spec
+        .credential
+        .filter(|_| require_sign_in)
+        .map(|file| format!("/{file}"));
+    let exclusions: Vec<_> = credential_exclusion.iter().map(String::as_str).collect();
     tools::transfer(
         environment,
         &path.join("root"),

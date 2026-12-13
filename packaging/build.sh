@@ -29,7 +29,7 @@ python3 packaging/collect-licenses.py "$stage/usr/share/doc/ai-cli-manager/licen
 chmod 755 "$stage"
 mkdir -p "$stage/install"
 cat > "$stage/install/slack-desc" <<'DESCRIPTION'
-ai-cli-manager: AI CLI Manager
+ai-cli-manager: AI Agent Manager
 ai-cli-manager:
 ai-cli-manager: Root-native Claude Code and Codex persistence for Unraid.
 ai-cli-manager: Explicit initialization, immutable generations, and tracked jobs.

@@ -6,7 +6,7 @@
  launch="Settings/CommandLineTools" icon="terminal">
 <CHANGES>
 ### @VERSION@
-Control unattended Codex daemon updates independently. Verify vendor installer digests before execution. Review existing Codex policy through Initialize/Adopt after upgrade.
+AI Agent Manager replaces the AI CLI Manager display name. Existing configuration, storage and command names stay the same.
 Claude stable 2.1.332 and highest verified 2.1.346 are eligible for managed updates. Review automatic updates before upgrading. Codex targets remain blocked.
 </CHANGES>
 <FILE Run="/bin/bash" Method="install">
