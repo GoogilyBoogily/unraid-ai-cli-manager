@@ -64,9 +64,10 @@ impl Fixture {
         let directory = tempfile::tempdir_in("/tmp").expect("fixture directory");
         let fixture = Self { directory };
         fixture.write(
-            "boot/config/plugins/ai-cli-manager/test-approved-versions.json",
-            r#"{"claude":null,"codex":null}"#,
+            "proc/meminfo",
+            "MemTotal: 8388608 kB\nMemAvailable: 7200000 kB\n",
         );
+        fs::create_dir_all(fixture.root().join("root")).unwrap();
         fixture.write(".ai-cli-manager-fixture", "ai-cli-manager-fixture-v1\n");
         fixture.write("boot/config/plugins/ai-cli-manager/settings.json", &json!({"backup_interval_minutes":15,"claude":{"enabled":true,"initialized":true,"automatic_updates":true},"codex":{"enabled":true,"initialized":true,"automatic_updates":true}}).to_string());
         fixture

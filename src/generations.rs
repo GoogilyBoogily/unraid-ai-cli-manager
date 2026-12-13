@@ -1,4 +1,5 @@
 mod relocation;
+mod updates;
 mod usage;
 use crate::{
     domain::{Context, ManagerError, OperationOutcome, Result, Tool},
@@ -15,6 +16,7 @@ use std::{
     path::{Component, Path, PathBuf},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
+pub(crate) use updates::{Updates, accept};
 pub(crate) use usage::{cleanup, usage};
 
 pub(crate) struct StorageLease {
@@ -756,10 +758,17 @@ fn publish_generation(
         &json!({"generation_identifier": identifier, "completed_at": timestamp()?}),
     )?;
     prune(&root, &manifest)?;
+    if tools::entry_exists(&root.join("updates.json"))? && recovery_warning(&root)?.is_none() {
+        for id in usage::obsolete_packages(&root, manifest.tool)? {
+            fs::remove_dir_all(root.join("packages").join(id))
+                .context("cannot retire unreferenced package cache")?;
+        }
+    }
     Ok(CommittedGeneration { storage, manifest })
 }
 
 fn prune(root: &Path, current: &Manifest) -> Result<()> {
+    let updates = Updates::read(root)?;
     let warning = recovery_warning(root)?;
     for entry in
         fs::read_dir(root.join("generations")).context("cannot inspect retained generations")?
@@ -775,6 +784,7 @@ fn prune(root: &Path, current: &Manifest) -> Result<()> {
                 .as_ref()
                 .and_then(|value| value["preserved"].as_array())
                 .is_some_and(|entries| entries.iter().any(|value| value == name))
+            || updates.protects(name)
             || name == current.generation_identifier
             || current.predecessor_identifier.as_deref() == Some(name)
         {
@@ -1171,6 +1181,6 @@ pub(crate) fn status_summary(environment: &Environment, tool: Tool) -> Result<Va
         receipts.push(receipt);
     }
     Ok(
-        json!({"available_bytes":storage.available_bytes()?,"recovery_warning":recovery_warning(&storage.root())?.is_some(),"persistence_method":generation.as_ref().map(|(_,manifest)|if manifest.incremental {"hardlink"}else{"copy"}),"live_package_error":generation.as_ref().and_then(|(_,manifest)|manifest.live_package_error.as_ref()),"version":generation.map(|(_,manifest)|manifest.package.version),"last_backup":receipts[0],"last_update":receipts[1]}),
+        json!({"updates":Updates::read(&storage.root())?.summary(),"available_bytes":storage.available_bytes()?,"recovery_warning":recovery_warning(&storage.root())?.is_some(),"persistence_method":generation.as_ref().map(|(_,manifest)|if manifest.incremental {"hardlink"}else{"copy"}),"live_package_error":generation.as_ref().and_then(|(_,manifest)|manifest.live_package_error.as_ref()),"version":generation.map(|(_,manifest)|manifest.package.version),"last_backup":receipts[0],"last_update":receipts[1]}),
     )
 }

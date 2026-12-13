@@ -15,7 +15,7 @@ pub(crate) enum Layout {
 }
 
 impl Layout {
-    pub(super) fn version(self, selected: &Path) -> Result<String> {
+    pub(crate) fn version(self, selected: &Path) -> Result<String> {
         Ok(match self {
             Layout::VersionedExecutable => selected
                 .file_name()
@@ -170,12 +170,6 @@ impl Layout {
     }
 }
 
-pub(crate) struct Installer {
-    pub(crate) url: &'static str,
-    pub(crate) shell: &'static str,
-    pub(crate) version_flag: Option<&'static str>,
-}
-
 pub(crate) struct SessionHooks {
     pub(crate) file: PolicyFile,
     pub(crate) requires_trust: bool,
@@ -194,7 +188,6 @@ pub(crate) struct Adapter {
     pub(crate) releases: &'static str,
     pub(crate) process_root: &'static str,
     pub(crate) daemon: Option<Daemon>,
-    pub(crate) installer: Installer,
     pub(crate) side_by_side: bool,
     pub(crate) policy: &'static [PolicyFile],
     pub(crate) hooks: Option<SessionHooks>,
@@ -231,11 +224,6 @@ static CLAUDE: Adapter = Adapter {
     releases: ".local/share/claude/versions",
     process_root: "/root/.local/share/claude",
     daemon: None,
-    installer: Installer {
-        url: "https://claude.ai/install.sh",
-        shell: "bash",
-        version_flag: None,
-    },
     side_by_side: true,
     policy: &[PolicyFile::ClaudeSettings],
     hooks: Some(SessionHooks {
@@ -274,11 +262,6 @@ static CODEX: Adapter = Adapter {
         root: "/root/.codex/packages/app-server-daemon",
         manifest: "codex-package.json",
     }),
-    installer: Installer {
-        url: "https://chatgpt.com/codex/install.sh",
-        shell: "sh",
-        version_flag: Some("--release"),
-    },
     side_by_side: false,
     policy: &[
         PolicyFile::DaemonSettings,
@@ -317,11 +300,6 @@ mod tests {
             releases: ".limited/versions",
             process_root: "/root/.limited/versions",
             daemon: None,
-            installer: Installer {
-                url: "https://example.invalid/install",
-                shell: "sh",
-                version_flag: None,
-            },
             side_by_side: false,
             hooks: None,
             policy: &[],

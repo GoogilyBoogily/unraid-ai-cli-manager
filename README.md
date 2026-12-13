@@ -6,7 +6,7 @@ One Unraid plugin for root's host-native Claude Code and Codex installations. Th
 
 **Pilot build. Server validation is in progress.** Installation and adoption have been exercised on one Unraid 7.4.1 host. The package targets x86_64 Unraid 7.3.4 through major version 7. Unraid 8 and prerelease OS versions are excluded. Compatibility bounds aren't a claim that every accepted version has been tested.
 
-The 0.1.6 pilot approves Claude Code 2.1.332 (stable) and 2.1.346 (highest verified). Review your update policy before upgrading. The next scheduled check can now install an approved Claude release. Existing Codex installations can be adopted and saved. Codex installs and managed updates remain blocked pending [Codex candidate review](docs/server-validation.md).
+**0.2.0 changes how releases are selected.** Existing installations keep monitoring and saving state. For each tool, open Configuration, review the channel and automatic update setting, then enable **Allow vendor downloads after review**. Replace the legacy highest verified policy with a supported channel or a pin. Fresh installations default to stable releases with automatic updates enabled.
 
 ## Adapter capabilities
 
@@ -34,13 +34,17 @@ Both tools also get `/usr/local/bin` convenience links. No credentials, historie
 
 ## Choosing a release
 
-The plugin reads the catalog shipped with the installed manager. **Latest stable** selects the highest server-verified release marked stable, falling back to the highest verified version if none is marked. **Highest verified version** takes the highest numeric release in the verified list. **Pin** selects one exact approved release. If that release leaves the catalog, the manager blocks installation until you choose an available release.
+**Vendor stable** follows Claude’s stable channel or Codex’s latest production channel. Claude also supports **Latest release**. **Pin** accepts an exact numeric version such as `2.1.332`. Channel lookups happen during downloads and update checks. Boot recovery and status stay offline. Pilot compatibility is reported separately.
 
 **Update Now** and the 04:00 job skip an equal or newer installation. To return to an older configured version, close your sessions and confirm **Restore configured version**. The worker checks your selection again before proceeding. It stages the new release in RAM and retains the previous release.
 
-Claude can switch versions for new sessions while existing processes finish on the old executable. Select **Wait for active sessions** to defer the switch. Codex waits for active CLI sessions. Its separate daemon can keep running on the previous version. The manager never closes them. The watchdog retries deferred automatic updates every minute while the array is up. Turning off automatic updates cancels the pending request. Manual requests report active sessions so you can retry when ready.
+Claude can switch versions for new sessions while existing processes finish on the old executable. Select **Wait for active sessions** to defer the switch. Codex waits for active CLI sessions. Its separate daemon can keep running on the previous version. When a dedicated daemon selector exists, the manager stages the matching package for its next natural start. The manager never closes running sessions. The watchdog retries deferred automatic updates every minute while the array is up. Turning off automatic updates cancels the pending request. Manual requests report active sessions so you can retry when ready.
 
-The manager compares the downloaded installer script with the SHA256 recorded for the approved release before running it. If the vendor changes the script, wait for a reviewed catalog update. The vendor installer still verifies its payload. Manual terminal commands run outside this check.
+Claude downloads require a signed manifest from the embedded Anthropic key, a matching size and SHA256. Codex downloads require matching release digests, a checksum list and a Sigstore signature from the OpenAI release workflow for that exact tag. The manager fetches Cosign 3.1.6 on demand, caches it under Codex appdata and checks its pinned SHA256 in private RAM before each execution. Verification may require network access to Sigstore. Manual terminal commands run outside these checks.
+
+**Roll back** selects one of two retained releases after you close sessions. It leaves configuration, conversations and databases in place. Older versions may be incompatible with newer state. After two unaccepted switches, further updates pause. One additional rollback remains available. Check the result before choosing **Accept**. Acceptance releases all pending recovery points for that tool to normal retention on the next save. A rollback marks the replaced release as failed. Scheduled checks skip failed releases. **Update Now** retries the selected release.
+
+The default reserves are 5 GiB of storage and the larger of 1 GiB or 5% of RAM. Configure these under Storage. Updates also need staging space. State saves can use the reserve. **Measure storage** reports regular-file logical size, allocated blocks and estimated space reclaimable by cleanup. Filesystem compression, snapshots and shared extents can affect actual free space.
 
 ### Upgrading from the 0.1.3 pilot
 
@@ -79,7 +83,7 @@ If PHP isn't on PATH, set `AI_CLI_MANAGER_PHP` to its CLI executable. For a relo
 
 Fixtures use private temporary roots beneath `/tmp` and synthetic tool packages. `test-support` is required for fixture-root/program overrides. The production build rejects `AI_CLI_MANAGER_TEST_ROOT`, and the package builder checks that guard. Tests don't read or copy production CLI homes. Never package a test-support executable.
 
-`packaging/build.sh` produces `dist/ai-cli-manager-0.1.6-x86_64-1.txz`, `dist/ai-cli-manager.plg`, and `dist/SHA256SUMS`. It checks static ELF linkage, normalizes archive metadata, and embeds the package SHA256 in the manifest. Both the manifest and archive are listed in `SHA256SUMS`. CI and the draft release run the same verification script. It doesn't bundle vendor CLIs or replace system libraries. Runtime requirements are rsync, curl, sha256sum, mountpoint, bash/sh, logger, and Unraid's notify/update_cron helpers. JSON/TOML parsing, SQLite, locks, and time limits are handled by Rust and privately linked SQLite.
+`packaging/build.sh` produces `dist/ai-cli-manager-0.2.0-x86_64-1.txz`, `dist/ai-cli-manager.plg`, and `dist/SHA256SUMS`. It checks static ELF linkage, normalizes archive metadata, and embeds the package SHA256 in the manifest. Both the manifest and archive are listed in `SHA256SUMS`. CI and the draft release run the same verification script. It doesn't bundle vendor CLIs or replace system libraries. Codex downloads also need GNU tar and gzip. Runtime requirements are rsync, curl, sha256sum, mountpoint, bash/sh, logger, and Unraid's notify/update_cron helpers. JSON/TOML parsing, SQLite, locks, and time limits are handled by Rust and privately linked SQLite.
 
 Actual desktop results and review corrections are recorded in [desktop validation](docs/desktop-validation.md). Release packages retain dependency license/notice texts under `/usr/share/doc/ai-cli-manager/licenses`.
 
@@ -133,7 +137,7 @@ Manager code and original icon are MIT licensed. Vendor CLIs download from offic
 
 Use `ai-cli-manager status --tool all --json` before launching an external consumer. Check each required tool independently. A tool with unreadable status returns `status_unavailable: true` and refuses session admission. Treat missing fields as unavailable.
 
-- `operational` requires an enabled, initialized tool with a boot marker, a valid live installation and no interrupted migration. `vendor_approved` reports catalog membership independently.
+- `operational` requires an enabled, initialized tool with a boot marker, a valid live installation and no interrupted migration. `vendor_approved` reports pilot testing independently.
 - `authentication: file_present` means a nonempty credential file exists. Sign-in, external authentication and token validity require terminal verification.
 - `conversation_recovery: state_ready` means live state and a committed recovery point are available. A fallback reports `previous_generation`. Neither proves a specific session can resume.
 - `accepting_sessions` is a conservative local preflight. It also requires local credentials, current policy, idle workers, no stop in progress, no reported errors and no pending restart. Check `restart_reasons` for policy, CLI and daemon changes. Recheck before launch. Monitor errors appear separately because periodic saves continue. Status reserves no resources.

@@ -123,15 +123,15 @@ fn tool_status(
                 .unwrap_or("tool job failed".to_owned()),
         });
     }
-    let entries = releases(environment, tool).unwrap_or_else(|error| {
-        errors.push(SafeFailure::from(&error));
-        Vec::new()
-    });
-    let target = configured(&entries, &setting.release_policy);
-    let approved = entries
-        .iter()
-        .any(|entry| Some(&entry.version) == installed.as_ref());
-    let configured_version = target.as_ref().map(|entry| &entry.version);
+    let entries: &[&str] = match tool {
+        Tool::Claude => &["2.1.332", "2.1.346"],
+        Tool::Codex => &[],
+    };
+    let approved = installed.as_deref().is_some_and(|v| entries.contains(&v));
+    let configured_version = match &setting.release_policy {
+        ReleasePolicy::Pinned(v) => Some(v),
+        _ => None,
+    };
     let deferred = configuration::read_optional(&deferred_path(environment, tool))?
         .map(|bytes| serde_json::from_slice::<Value>(&bytes))
         .transpose()?;
@@ -170,6 +170,7 @@ fn tool_status(
         .iter()
         .any(|entry| old_processes.contains(&entry.0));
     let mut daemon_versions = Vec::new();
+    let mut running_versions = std::collections::BTreeSet::new();
     let mut running_previous = false;
     for (_, executable) in &processes {
         if let Some(manifest) = daemon_manifest(environment, tool, executable) {
@@ -194,11 +195,31 @@ fn tool_status(
                 daemon_versions.push("unknown".to_owned());
             }
         } else if let Ok(selected) = environment.path(tool.launcher()).canonicalize() {
+            let version = tool
+                .adapter()
+                .layout
+                .version(executable)
+                .ok()
+                .filter(|v| version_numbers(v).is_some())
+                .unwrap_or_else(|| "unknown".into());
+            running_versions.insert(version);
             running_previous |= !tool.adapter().layout.runs_selected(&selected, executable);
         }
     }
     daemon_versions.sort();
     daemon_versions.dedup();
+    let staged = tool.adapter().daemon.as_ref().and_then(|daemon| {
+        let base = environment.path(daemon.root);
+        let release = base.join("current").canonicalize().ok()?;
+        if release.parent() != Some(base.join("releases").as_path()) {
+            return None;
+        }
+        tool.adapter()
+            .layout
+            .version(&release.join("bin/codex"))
+            .ok()
+            .filter(|v| version_numbers(v).is_some())
+    });
     let daemon_restart = daemon_versions
         .iter()
         .any(|version| Some(version) != installed.as_ref());
@@ -276,8 +297,8 @@ fn tool_status(
         "settings":setting,"hook_health":hook_health,"monitor":monitor[tool.name()],
         "restart_required":restart_required,
         "restart_reasons":{"policy":policy_restart,"cli":running_previous,"daemon":daemon_restart},
-        "versions":{"installed":installed,"cached":cached["version"],"daemon":daemon_versions},
-        "approved_versions":entries.iter().map(|entry|&entry.version).collect::<Vec<_>>(),
+        "updates":cached["updates"],"versions":{"running":running_versions,"installed":installed,"cached":cached["version"],"staged_daemon":staged,"daemon":daemon_versions},
+        "approved_versions":entries,"upstream_review_required":setting.initialized && !setting.upstream_enabled,
         "configured_version":configured_version,"update_deferred":deferred.is_some(),"deferral_reason":deferral_reason,
         "version_mismatch":configured_version.is_some() && configured_version!=installed.as_ref(),
         "native_update_policy":{"configured":policy_current,"verified_on_server":setting.initialized && policy_current && approved && !restart_required,"restart_required":policy_restart},

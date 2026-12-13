@@ -61,6 +61,8 @@ fn category(operation: &Operation) -> &'static str {
         Operation::Install
         | Operation::Update
         | Operation::ScheduledUpdate
+        | Operation::Rollback { .. }
+        | Operation::AcceptVersion { .. }
         | Operation::RestoreVersion { .. } => "update",
         #[cfg(feature = "test-support")]
         Operation::Probe => "probe",

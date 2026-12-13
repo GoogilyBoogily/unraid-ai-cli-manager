@@ -7,101 +7,15 @@ use crate::{
     environment::{Environment, private_directory, replace_json},
     generations, process, tools,
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::json;
-use std::{
-    ffi::OsString,
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::{ffi::OsString, path::Path, time::Instant};
 
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Target {
-    pub(crate) version: String,
-    pub(crate) server_verified: bool,
-    installer_sha256: String,
-    #[serde(default)]
-    pub(crate) latest_stable: bool,
+mod daemon;
+mod upstream;
+struct Target {
+    version: String,
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Catalog {
-    claude: Option<Target>,
-    codex: Option<Target>,
-    #[serde(default)]
-    additional_claude: Vec<Target>,
-    #[serde(default)]
-    additional_codex: Vec<Target>,
-}
-
-fn releases(environment: &Environment, tool: Tool) -> Result<Vec<Target>> {
-    let bytes = include_bytes!("../packaging/approved-versions.json").to_vec();
-    #[cfg(feature = "test-support")]
-    let mut bytes = bytes;
-    #[cfg(feature = "test-support")]
-    if environment.fixture
-        && let Some(fixture) = configuration::read_optional(
-            &environment.path("/boot/config/plugins/ai-cli-manager/test-approved-versions.json"),
-        )?
-    {
-        bytes = fixture;
-    }
-    #[cfg(not(feature = "test-support"))]
-    let _ = environment;
-    let catalog: Catalog = serde_json::from_slice(&bytes)?;
-    let (first, mut entries) = match tool {
-        Tool::Claude => (catalog.claude, catalog.additional_claude),
-        Tool::Codex => (catalog.codex, catalog.additional_codex),
-    };
-    entries.extend(first);
-    if entries.iter().any(|entry| {
-        version_numbers(&entry.version).is_none()
-            || entry.installer_sha256.len() != 64
-            || !entry
-                .installer_sha256
-                .bytes()
-                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-    }) {
-        return Err(ManagerError::Rejected(
-            "invalid_catalog",
-            "target requires a stable numeric version and lowercase installer SHA256",
-        ));
-    }
-    entries.retain(|entry| entry.server_verified);
-    entries.sort_by_key(|entry| version_numbers(&entry.version));
-    if entries
-        .windows(2)
-        .any(|pair| pair[0].version == pair[1].version)
-    {
-        return Err(ManagerError::Rejected(
-            "invalid_catalog",
-            "duplicate approved release",
-        ));
-    }
-    Ok(entries)
-}
-
-fn configured(entries: &[Target], policy: &ReleasePolicy) -> Option<Target> {
-    match policy {
-        ReleasePolicy::LatestStable => entries
-            .iter()
-            .rev()
-            .find(|entry| entry.latest_stable)
-            .or_else(|| entries.last()),
-        ReleasePolicy::VerifiedOnly => entries.last(),
-        ReleasePolicy::Pinned(version) => entries.iter().find(|entry| entry.version == *version),
-    }
-    .cloned()
-}
-
-pub(crate) fn target(environment: &Environment, tool: Tool) -> Result<Option<Target>> {
-    Ok(configured(
-        &releases(environment, tool)?,
-        &environment.settings()?.tool(tool).release_policy,
-    ))
-}
-
 pub(crate) fn version_numbers(version: &str) -> Option<Vec<u64>> {
     if version.len() > 60
         || version.split('.').any(|part| {
@@ -163,75 +77,14 @@ fn install_candidate(
     tool: Tool,
     target: &Target,
     deadline: Instant,
-) -> Result<tools::PackageSelection> {
+) -> Result<(tools::PackageSelection, bool)> {
     let staging_parent = environment.path("/root/.ai-cli-manager/install");
     private_directory(&staging_parent)?;
     let staging = tempfile::tempdir_in(staging_parent).context("cannot stage vendor installer")?;
     let home = staging.path().join("home");
     private_directory(&home)?;
-    let installer = staging.path().join("installer.sh");
-    let source = &tool.adapter().installer;
-    let download: Vec<OsString> = [
-        "--disable",
-        "--proto-redir",
-        "=https",
-        "--max-redirs",
-        "5",
-        "--fail",
-        "--location",
-        "--proto",
-        "=https",
-        "--tlsv1.2",
-        "--connect-timeout",
-        "10",
-        "--max-time",
-        "60",
-        "--output",
-    ]
-    .into_iter()
-    .map(OsString::from)
-    .chain([
-        installer.as_os_str().to_os_string(),
-        OsString::from(source.url),
-    ])
-    .collect();
-    process::run_checked(
-        environment,
-        "curl",
-        &download,
-        deadline.min(Instant::now() + Duration::from_secs(65)),
-    )?;
-    let digest = process::run_checked(
-        environment,
-        "sha256sum",
-        &[installer.as_os_str().to_owned()],
-        deadline,
-    )?;
-    if digest.split(u8::is_ascii_whitespace).next() != Some(target.installer_sha256.as_bytes()) {
-        return Err(ManagerError::Rejected(
-            "installer_changed",
-            "vendor installer differs from the reviewed script; check for a manager release",
-        ));
-    }
-    let mut arguments = vec![installer.as_os_str().to_os_string()];
-    if let Some(flag) = source.version_flag {
-        arguments.push(OsString::from(flag));
-    }
-    arguments.push(OsString::from(&target.version));
-    let output = process::run_path(
-        environment,
-        &environment.program(source.shell)?,
-        &arguments,
-        deadline,
-        None,
-        Some(&home),
-    )?;
-    if !output.success {
-        return Err(ManagerError::Rejected(
-            "installer_failed",
-            "official vendor installer failed; live selection was retained",
-        ));
-    }
+    upstream::capacity(environment, tool)?;
+    upstream::stage(environment, tool, &target.version, &home, deadline)?;
     let selection = tools::inspect_root(&home, tool)?;
     if selection.version != target.version {
         return Err(ManagerError::Rejected(
@@ -239,7 +92,17 @@ fn install_candidate(
             "installer selected an unexpected version",
         ));
     }
-    tools::probe_version(environment, &home, &selection, deadline)?;
+    publish_candidate(environment, tool, &home, selection, deadline)
+}
+
+fn publish_candidate(
+    environment: &Environment,
+    tool: Tool,
+    home: &Path,
+    selection: tools::PackageSelection,
+    deadline: Instant,
+) -> Result<(tools::PackageSelection, bool)> {
+    tools::probe_version(environment, home, &selection, deadline)?;
     let live = environment.path("/root");
     let release = tool
         .adapter()
@@ -264,7 +127,9 @@ fn install_candidate(
             private_directory(&directory)?;
         }
     }
-    if tools::entry_exists(&destination)? {
+    let exists = tools::entry_exists(&destination)?;
+    if exists {
+        upstream::verify_existing(&home.join(release), &destination)?;
         tools::validate_package(&live, tool, &selection)?;
         tools::probe_version(environment, &live, &selection, deadline)?;
     } else {
@@ -279,7 +144,7 @@ fn install_candidate(
         .context("cannot publish staged vendor release")?;
     }
     tools::validate_payload(&live, &live, tool, &selection)?;
-    Ok(selection)
+    Ok((selection, !exists))
 }
 
 fn deferred_path(environment: &Environment, tool: Tool) -> std::path::PathBuf {
@@ -299,7 +164,11 @@ pub(crate) fn schedule_update(environment: &Environment, tool: Tool) -> Result<s
         Err(ManagerError::Rejected("busy", _)) => {
             let settings = environment.settings()?;
             let selected = settings.tool(tool);
-            if !selected.enabled || !selected.automatic_updates || !selected.initialized {
+            if !selected.enabled
+                || !selected.upstream_enabled
+                || !selected.automatic_updates
+                || !selected.initialized
+            {
                 return Ok(json!({"skipped":"disabled"}));
             }
             crate::environment::write_json(
@@ -396,20 +265,36 @@ fn update(
     let automatic = *operation == Operation::ScheduledUpdate;
     let settings = environment.settings()?;
     let selected = settings.tool(tool);
-    if automatic && (!selected.enabled || !selected.automatic_updates) {
+    if automatic && (!selected.initialized || !selected.enabled || !selected.automatic_updates) {
         clear_deferred(environment, tool)?;
         return Ok(OperationOutcome::unchanged(json!({"skipped":"disabled"})));
     }
     let current = tools::inspect_live(environment, tool)?;
-    let target = target(environment, tool)?.ok_or(ManagerError::Rejected(
-        "unapproved_target",
-        "no server-validated vendor target is approved for this manager release",
-    ))?;
+    let rollback = matches!(operation, Operation::Rollback { .. });
+    if !rollback && !selected.upstream_enabled {
+        clear_deferred(environment, tool)?;
+        if automatic {
+            return Ok(OperationOutcome::unchanged(
+                json!({"skipped":"review_required"}),
+            ));
+        }
+        return Err(ManagerError::Rejected(
+            "review_required",
+            "review upstream update settings first",
+        ));
+    }
+    let target = Target {
+        version: if let Operation::Rollback { version } = operation {
+            version.clone()
+        } else {
+            upstream::resolve(environment, tool, &selected.release_policy, deadline)?
+        },
+    };
     let installed = version_numbers(&current.version).ok_or(ManagerError::Rejected(
         "needs_attention",
         "installed version cannot be safely ordered; refusing automatic replacement",
     ))?;
-    let restore = matches!(operation, Operation::RestoreVersion { .. });
+    let restore = rollback || matches!(operation, Operation::RestoreVersion { .. });
     if let Operation::RestoreVersion { version } = operation
         && *version != target.version
     {
@@ -432,8 +317,59 @@ fn update(
     if automatic {
         clear_deferred(environment, tool)?;
     }
-    let _previous = generations::capture_with_live_package(environment, tool, deadline)?;
-    let candidate = install_candidate(environment, tool, &target, deadline)?;
+    let storage = generations::StorageLease::acquire(environment, tool, true)?;
+    let root = storage.root();
+    let mut updates = generations::Updates::read(&root)?;
+    if automatic && updates.failed.as_ref() == Some(&target.version) {
+        return Ok(OperationOutcome::unchanged(
+            json!({"skipped":"failed_release","version":target.version}),
+        ));
+    }
+    if !rollback && updates.full() {
+        return Err(ManagerError::Rejected(
+            "acceptance_required",
+            "accept the current saved release before another update",
+        ));
+    }
+    let previous = generations::capture_with_live_package(environment, tool, deadline)?;
+    if previous.manifest.package != current {
+        return Err(ManagerError::Rejected(
+            "selection_changed",
+            "review current release before updating",
+        ));
+    }
+    let (candidate, created) = if rollback {
+        let (source, selection) = updates.rollback(&root, tool, &target.version)?;
+        let stage =
+            tempfile::tempdir_in(environment.path("/root")).context("cannot stage rollback")?;
+        tools::copy_package(
+            environment,
+            tool,
+            &source,
+            stage.path(),
+            &selection,
+            deadline,
+        )?;
+        publish_candidate(environment, tool, stage.path(), selection, deadline)?
+    } else {
+        match install_candidate(environment, tool, &target, deadline) {
+            Ok(candidate) => candidate,
+            Err(error)
+                if matches!(
+                    error.code(),
+                    "invalid_release" | "integrity_failed" | "invalid_package"
+                ) =>
+            {
+                updates.failed = Some(target.version);
+                return Err(error.after_rollback(updates.save(&root)));
+            }
+            Err(error) => return Err(error),
+        }
+    };
+    if created {
+        updates.own(&candidate.version, false);
+        updates.save(&root)?;
+    }
     if tools::inspect_live(environment, tool)? != current {
         return Err(ManagerError::Rejected(
             "selection_changed",
@@ -447,23 +383,66 @@ fn update(
             "tool settings changed during download; review and retry",
         ));
     }
+    let daemon = daemon::Switch::prepare(environment, tool, &candidate, deadline)?;
+    if daemon.as_ref().is_some_and(|d| d.created) {
+        updates.own(&candidate.version, true);
+        updates.save(&root)?;
+    }
     let policy = configuration::plan_policy(environment, tool, false)?;
     if wait_for_idle && active_sessions(environment, tool)? {
         return defer_update(environment, tool, automatic, &target);
     }
+    if tools::inspect_live(environment, tool)? != current {
+        return Err(ManagerError::Rejected(
+            "selection_changed",
+            "live version changed while staging the daemon",
+        ));
+    }
+    let mut prepared = updates.clone();
+    prepared.prepare(&previous.manifest, &candidate.version, rollback)?;
+    prepared.save(&root)?;
     if let Err(error) = configuration::apply_policy(environment, &policy) {
-        return Err(error.after_rollback(configuration::rollback_policy(environment, &policy)));
+        return Err(error
+            .after_rollback(configuration::rollback_policy(environment, &policy))
+            .after_rollback(updates.save(&root)));
     }
     let result = (|| {
         tools::install_launchers(environment, tool, &candidate)?;
+        if tools::inspect_live(environment, tool)? != candidate {
+            return Err(ManagerError::Rejected(
+                "invalid_package",
+                "launcher selection failed",
+            ));
+        }
+        if let Some(switch) = &daemon {
+            switch.select(false)?;
+        }
         configuration::record_policy(environment, tool)
     })();
     if let Err(error) = result {
+        let daemon_result = daemon.as_ref().map_or(Ok(()), |switch| switch.select(true));
         let launchers = tools::install_launchers(environment, tool, &current);
         let settings = configuration::rollback_policy(environment, &policy);
-        return Err(error.after_rollback(launchers).after_rollback(settings));
+        updates.failed = Some(candidate.version);
+        let journal = if launchers.is_ok() {
+            updates.save(&root)
+        } else {
+            Ok(())
+        };
+        return Err(error
+            .after_rollback(daemon_result)
+            .after_rollback(launchers)
+            .after_rollback(settings)
+            .after_rollback(journal));
     }
+    let cleanup = prepared.retire(environment, tool, &root, &candidate);
     let mut outcome = persist_install(environment, tool, deadline, &candidate.version);
+    if let Err(error) = cleanup {
+        outcome.details["cleanup_error"] = json!(error.code());
+        outcome
+            .failure
+            .get_or_insert_with(|| SafeFailure::from(&error));
+    }
     if let Err(error) = clear_deferred(environment, tool) {
         outcome.details["deferred_cleanup_error"] = json!(error.code());
         outcome
@@ -515,10 +494,14 @@ pub(crate) fn initialize(
         tools::inspect_live(environment, tool)?;
     }
     let fresh_target = if fresh {
-        Some(target(environment, tool)?.ok_or(ManagerError::Rejected(
-            "unapproved_target",
-            "fresh installation needs an approved vendor target",
-        ))?)
+        Some(Target {
+            version: upstream::resolve(
+                environment,
+                tool,
+                &environment.settings()?.tool(tool).release_policy,
+                deadline,
+            )?,
+        })
     } else {
         None
     };
@@ -528,7 +511,7 @@ pub(crate) fn initialize(
     let result: Result<OperationOutcome> = (|| {
         configuration::apply_policy(environment, &policy)?;
         if let Some(selected) = &fresh_target {
-            let package = install_candidate(environment, tool, selected, deadline)?;
+            let (package, created) = install_candidate(environment, tool, selected, deadline)?;
             if tools::active_tool(environment, tool)?
                 || tools::entry_exists(&environment.path(tool.launcher()))?
             {
@@ -538,12 +521,18 @@ pub(crate) fn initialize(
                 ));
             }
             tools::install_launchers(environment, tool, &package)?;
+            if created {
+                let storage = generations::StorageLease::acquire(environment, tool, true)?;
+                let mut updates = generations::Updates::read(&storage.root())?;
+                updates.own(&package.version, false);
+                updates.save(&storage.root())?;
+            }
         }
         let generation = generations::capture_with_live_package(environment, tool, deadline)?;
         if let Some(transaction) = &mut migration {
             transaction.disable(environment)?;
         }
-        configuration::activate(environment, tool)?;
+        configuration::activate(environment, tool, fresh)?;
         configuration::record_policy(environment, tool)?;
         crate::environment::write_bytes(
             &environment.path(tool.marker()),
@@ -595,7 +584,9 @@ pub(crate) fn execute(
         Operation::Install
         | Operation::Update
         | Operation::ScheduledUpdate
+        | Operation::Rollback { .. }
         | Operation::RestoreVersion { .. } => update(&operation, environment, tool, deadline),
+        Operation::AcceptVersion { version } => generations::accept(environment, tool, &version),
         Operation::Backup => {
             let generation = generations::capture(environment, tool, deadline)?;
             Ok(OperationOutcome::persisted(

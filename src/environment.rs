@@ -89,7 +89,8 @@ impl Environment {
     }
 
     pub(crate) fn program(&self, name: &str) -> Result<PathBuf> {
-        let allowed = REQUIRED_PROGRAMS.contains(&name)
+        let allowed = matches!(name, "tar" | "gzip")
+            || REQUIRED_PROGRAMS.contains(&name)
             || LEGACY_PROGRAMS.contains(&name)
             || (cfg!(feature = "test-support") && self.fixture && name == "probe");
         if !allowed {

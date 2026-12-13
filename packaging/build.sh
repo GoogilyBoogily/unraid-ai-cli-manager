@@ -24,7 +24,6 @@ install -Dm644 assets/ai-cli-manager.svg "$plugin/images/ai-cli-manager.svg"
 for event in disks_mounted stopping stopping_svcs; do install -Dm755 "unraid/event/$event" "$plugin/event/$event"; done
 install -Dm755 unraid/plugin-post-hook "$stage/usr/local/emhttp/plugins/dynamix.plugin.manager/post-hooks/ai-cli-manager"
 install -Dm644 LICENSE "$stage/usr/share/doc/ai-cli-manager/LICENSE"
-install -Dm644 packaging/approved-versions.json "$stage/usr/share/doc/ai-cli-manager/approved-versions.json"
 python3 packaging/collect-licenses.py "$stage/usr/share/doc/ai-cli-manager/licenses"
 chmod 755 "$stage"
 mkdir -p "$stage/install"

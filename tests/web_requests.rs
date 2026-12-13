@@ -297,3 +297,44 @@ fn session_metadata_requires_csrf_one_tool_and_bounded_input() {
         true
     );
 }
+
+#[test]
+fn update_actions_require_explicit_confirmation_and_bounded_settings() {
+    for action in ["rollback", "accept-version"] {
+        let mut req =
+            json!({"action":action,"tool":"codex","version":"1.2.3","csrf_token":"expected"});
+        assert_eq!(
+            validate(req.clone(), true, "POST", "expected")["rejected"],
+            true
+        );
+        req["confirm"] = true.into();
+        assert_eq!(
+            validate(req, true, "POST", "expected")["arguments"],
+            json!([
+                "__internal",
+                action,
+                "--tool",
+                "codex",
+                "--version",
+                "1.2.3",
+                "--confirm"
+            ])
+        );
+    }
+    for (key, value) in [
+        ("ram_reserve_percent", json!(101)),
+        ("storage_reserve_mib", json!(-1)),
+        ("upstream_enabled", json!(1)),
+        ("release_policy", json!("latest")),
+    ] {
+        assert_eq!(
+            validate(
+                json!({"action":"settings","tool":"codex",(key):value,"csrf_token":"expected"}),
+                true,
+                "POST",
+                "expected"
+            )["rejected"],
+            true
+        );
+    }
+}

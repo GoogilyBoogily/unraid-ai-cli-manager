@@ -47,6 +47,10 @@
     const totals = document.createElement('dl');
     field(totals, 'Stored bytes', report.stored_bytes.toLocaleString());
     field(totals, 'Bytes saved by hardlinks', report.shared_bytes.toLocaleString());
+    for (const [component, usage] of Object.entries(report.components || {})) {
+      field(totals, component + ' (bytes)', 'Physical ' + usage.physical_bytes.toLocaleString() +
+        ' · Logical ' + usage.logical_bytes.toLocaleString() + ' · Reclaimable ' + usage.reclaimable_bytes.toLocaleString());
+    }
     const caption = document.createElement('p');
     caption.textContent = 'Latest measurement';
     panel.append(caption, totals);
@@ -126,6 +130,8 @@
         notices.replaceChildren();
         list.replaceChildren();
         overview(section, tool);
+        const actions = section.querySelector('[data-releases]');
+        actions.replaceChildren();
         const events = section.querySelector('[data-events]');
         events.replaceChildren();
         if (tool.status_unavailable) {
@@ -157,6 +163,31 @@
         section.querySelectorAll('[data-action]').forEach(button => {
           button.disabled = busy || (button.dataset.action !== 'initialize' && !tool.settings.initialized);
         });
+        section.querySelectorAll('[data-reserve]').forEach(input => {
+          input.disabled = busy;
+          if (document.activeElement !== input) input.value = tool.settings[input.dataset.reserve];
+        });
+        if (tool.upstream_review_required) field(notices, 'Updates paused', 'Review the channel and automatic updates in Configuration, then allow vendor downloads. State saves continue.');
+        if (tool.updates?.failed) field(notices, 'Skipped release', tool.updates.failed + ' · Update Now retries this version if still selected.');
+        function versionButton(action, version, label) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.disabled = busy || !tool.settings.initialized;
+          button.textContent = label + ' ' + version;
+          Object.assign(button.dataset, {action, version});
+          actions.append(button);
+        }
+        if (tool.updates?.pending.length && tool.updates.pending.at(-1) !== tool.versions.cached) {
+          field(notices, 'Update recovery', 'The last requested version differs from the saved release. Check the installed version and save state before accepting.');
+        }
+        if (tool.updates?.acceptance_required) field(notices, 'Updates paused', 'Review the saved release and accept it before the next update.');
+        if (tool.updates?.pending.length && tool.versions.installed && tool.versions.installed === tool.versions.cached) {
+          versionButton('accept-version', tool.versions.installed, 'Accept');
+        }
+        for (const version of tool.updates?.previous || []) {
+          if (version !== tool.versions.installed) versionButton('rollback', version, 'Roll back to');
+        }
+        section.querySelector('[data-action="update"]').disabled ||= !tool.settings.upstream_enabled;
         const release = section.querySelector('[data-release]');
         release.disabled = busy;
         if (document.activeElement !== release) {
@@ -173,7 +204,7 @@
           release.value = pinned || policy;
         }
         const restore = section.querySelector('[data-action="restore-version"]');
-        restore.hidden = !tool.version_mismatch;
+        restore.hidden = !tool.settings.upstream_enabled || !tool.version_mismatch;
         restore.dataset.version = tool.configured_version || '';
         showUsage(section, tool.storage_usage, busy);
         field(list, 'State', tool.readiness.replaceAll('_', ' ') + ' / ' + tool.operation);
@@ -183,12 +214,14 @@
         field(tool.authentication === 'file_present' ? list : notices, 'Authentication', {file_present: 'Credential file present, sign-in unverified', missing_or_external: 'No local credential file. Check terminal sign-in.', invalid: 'Invalid credential file', unsupported: 'Unsupported', unknown: 'Unknown'}[tool.authentication]);
         field(list, 'Conversation state', {state_ready: 'Ready for a resume attempt', previous_generation: 'Previous recovery point', unavailable: 'Unavailable'}[tool.conversation_recovery]);
         field(tool.accepting_sessions ? list : notices, 'Accepting new sessions', tool.accepting_sessions ? 'Yes' : 'Wait or review status');
-        field(list, 'Installed release', tool.vendor_approved ? 'Approved' : 'Outside approved catalog');
+        field(list, 'Server compatibility', tool.vendor_approved ? 'Pilot tested' : 'Unverified');
+        field(list, 'Running CLI', tool.versions.running.join(', ') || 'None');
         if (tool.job?.refusal) field(notices, 'Request declined', tool.job.refusal);
         if (tool.log_error || tool.job?.diagnostic_error) field(notices, 'Notification or log error', tool.log_error || tool.job.diagnostic_error);
         field(list, 'Cached version', tool.versions.cached || 'Missing');
         if (section.dataset.tool === 'codex') field(list, 'Running daemon', tool.versions.daemon.join(', ') || 'Not running');
-        field(list, 'Configured version', tool.configured_version || 'No approved target');
+        field(list, 'Configured version', tool.configured_version || 'Checked at update time');
+        if (tool.versions.staged_daemon) field(list, 'Daemon selected for next start', tool.versions.staged_daemon);
         if (tool.version_mismatch) field(notices, 'Version mismatch', 'Installed version differs from the selected release.');
         if (tool.update_deferred) field(notices, 'Automatic update', tool.deferral_reason === 'busy' ? 'Queued behind another job' : 'Waiting for sessions to exit or update checks to pass');
         if (tool.monitor?.error) field(notices, 'Monitor error', tool.monitor.error);
@@ -211,12 +244,20 @@
     }
   }
   root.addEventListener('change', async event => {
-    const input = event.target.closest('[data-setting], [data-profile], [data-release]');
+    const input = event.target.closest('[data-setting], [data-profile], [data-release], [data-reserve]');
     if (!input) return;
     input.disabled = true;
     submitting++;
     try {
-      const change = input.matches('[data-release]')
+      if (input.dataset.setting === 'upstream_enabled' && input.checked &&
+          !window.confirm('Allow official releases for this agent? Automatic updates run at 04:00 when enabled. Releases may be untested on Unraid.')) return;
+      if (input.dataset.reserve && !input.reportValidity()) return;
+      const pin = input.matches('[data-release]') && input.value === 'pin';
+      const version = pin && window.prompt('Enter a numeric version such as 1.2.3');
+      if (pin && !version) return;
+      const change = input.dataset.reserve ? {[input.dataset.reserve]: input.valueAsNumber}
+        : pin ? {release_policy: {pinned: version}}
+        : input.matches('[data-release]')
         ? {release_policy: input.selectedOptions[0].dataset.pin ? {pinned: input.value} : input.value}
         : input.matches('[data-profile]')
         ? (input.value === 'inherit' ? {inherit_profile: true} : {save_profile: input.value})
@@ -306,9 +347,14 @@
         const section = button.closest('fieldset');
         const body = {action: button.dataset.action, tool: section.dataset.tool};
         if (body.action === 'initialize' && !window.confirm('Initialize or adopt ' + body.tool + '? This can take over its legacy schedules and configure hooks.')) return;
-        if (body.action === 'restore-version') {
+        if (body.action === 'accept-version') {
           body.version = button.dataset.version;
-          if (!window.confirm('Switch ' + body.tool + ' to ' + body.version + '? This can downgrade your installation. Close active sessions first.')) return;
+          if (!window.confirm('Accept ' + body.version + ' and release all pending recovery points for this agent to normal retention?')) return;
+          body.confirm = true;
+        }
+        if (['restore-version', 'rollback'].includes(body.action)) {
+          body.version = button.dataset.version;
+          if (!window.confirm('Switch ' + body.tool + ' to ' + body.version + '? This changes the program only. Older releases may be incompatible with current data. Close active sessions first.')) return;
           body.confirm = true;
         }
         if (body.action === 'cleanup') {

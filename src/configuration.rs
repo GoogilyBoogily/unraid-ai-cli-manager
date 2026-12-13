@@ -280,6 +280,10 @@ pub(crate) fn rollback_policy(environment: &Environment, changes: &[PolicyChange
 pub(crate) struct SettingsChange {
     closed_session_days: Option<u16>,
     diagnostics: Option<crate::diagnostics::Preferences>,
+    storage_reserve_mib: Option<u32>,
+    ram_reserve_mib: Option<u32>,
+    ram_reserve_percent: Option<u32>,
+    upstream_enabled: Option<bool>,
     release_policy: Option<crate::domain::ReleasePolicy>,
     defer_while_active: Option<bool>,
     save_profile: Option<crate::domain::SaveProfile>,
@@ -349,6 +353,18 @@ pub(crate) fn save_settings(environment: &Environment, change: SettingsChange) -
     }
     if let Some(tool) = change.tool {
         let selected = settings.tool_mut(tool);
+        if let Some(value) = change.storage_reserve_mib {
+            selected.storage_reserve_mib = value;
+        }
+        if let Some(value) = change.ram_reserve_mib {
+            selected.ram_reserve_mib = value;
+        }
+        if let Some(value) = change.ram_reserve_percent {
+            selected.ram_reserve_percent = value;
+        }
+        if let Some(enabled) = change.upstream_enabled {
+            selected.upstream_enabled = enabled;
+        }
         if let Some(policy) = change.release_policy {
             selected.release_policy = policy;
         }
@@ -363,6 +379,10 @@ pub(crate) fn save_settings(environment: &Environment, change: SettingsChange) -
         }
     } else if change.enabled.is_some()
         || change.automatic_updates.is_some()
+        || change.storage_reserve_mib.is_some()
+        || change.ram_reserve_mib.is_some()
+        || change.ram_reserve_percent.is_some()
+        || change.upstream_enabled.is_some()
         || change.release_policy.is_some()
         || change.defer_while_active.is_some()
     {
@@ -386,6 +406,7 @@ pub(crate) fn save_settings(environment: &Environment, change: SettingsChange) -
     }
     if let Some(tool) = change.tool
         && (!settings.tool(tool).enabled
+            || !settings.tool(tool).upstream_enabled
             || !settings.tool(tool).automatic_updates
             || settings.tool(tool).release_policy != before.tool(tool).release_policy)
     {
@@ -394,10 +415,13 @@ pub(crate) fn save_settings(environment: &Environment, change: SettingsChange) -
     Ok(())
 }
 
-pub(crate) fn activate(environment: &Environment, tool: Tool) -> Result<()> {
+pub(crate) fn activate(environment: &Environment, tool: Tool, fresh: bool) -> Result<()> {
     let _lock = jobs::lock_file(&environment.path("/run/ai-cli-manager/settings.lock"))?;
     let mut settings: Settings = environment.settings()?;
     let selected = settings.tool_mut(tool);
+    if fresh {
+        selected.upstream_enabled = true;
+    }
     selected.initialized = true;
     selected.enabled = true;
     write_json(
@@ -416,7 +440,12 @@ pub(crate) fn restore_tool_settings(
     let mut activated = before.clone();
     activated.enabled = true;
     activated.initialized = true;
-    if settings.tool(tool) != before && settings.tool(tool) != &activated {
+    let mut fresh = activated.clone();
+    fresh.upstream_enabled = true;
+    if settings.tool(tool) != before
+        && settings.tool(tool) != &activated
+        && settings.tool(tool) != &fresh
+    {
         return Err(ManagerError::Rejected(
             "settings_conflict",
             "initialization rollback would overwrite changed tool settings",

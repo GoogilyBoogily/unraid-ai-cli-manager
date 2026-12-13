@@ -9,6 +9,8 @@ function ai_manager_request(array $request, bool $authenticated, string $method,
     }
     $action = $request['action'] ?? null;
     $fields = [
+        'accept-version' => ['tool', 'version', 'confirm'],
+        'rollback' => ['tool', 'version', 'confirm'],
         'restore-version' => ['tool', 'version', 'confirm'],
         'usage' => ['tool'], 'cleanup' => ['tool', 'kind', 'identifier', 'confirm'],
         'storage' => ['tool', 'destination', 'choice'],
@@ -17,7 +19,7 @@ function ai_manager_request(array $request, bool $authenticated, string $method,
         'backup' => ['tool'], 'restore' => ['tool'], 'update' => ['tool'],
         'test-notification' => [],
         'sessions' => ['tool', 'offset'],
-        'settings' => ['closed_session_days', 'diagnostics', 'release_policy', 'defer_while_active', 'save_profile', 'inherit_profile', 'tool', 'enabled', 'automatic_updates', 'backup_interval_minutes'],
+        'settings' => ['closed_session_days', 'diagnostics', 'storage_reserve_mib', 'ram_reserve_mib', 'ram_reserve_percent', 'upstream_enabled', 'release_policy', 'defer_while_active', 'save_profile', 'inherit_profile', 'tool', 'enabled', 'automatic_updates', 'backup_interval_minutes'],
     ];
     if (!is_string($action) || !isset($fields[$action]) ||
         array_diff(array_keys($request), array_merge(['action', 'csrf_token'], $fields[$action]))) {
@@ -27,7 +29,7 @@ function ai_manager_request(array $request, bool $authenticated, string $method,
     if ($tool !== null && !in_array($tool, $action === 'status' ? ['claude', 'codex', 'all'] : ['claude', 'codex'], true)) {
         throw new InvalidArgumentException('Invalid tool');
     }
-    foreach (['defer_while_active', 'enabled', 'automatic_updates', 'host_execution_opt_in'] as $field) {
+    foreach (['upstream_enabled', 'defer_while_active', 'enabled', 'automatic_updates', 'host_execution_opt_in'] as $field) {
         if (array_key_exists($field, $request) && !is_bool($request[$field])) {
             throw new InvalidArgumentException('Expected a boolean');
         }
@@ -65,9 +67,15 @@ function ai_manager_request(array $request, bool $authenticated, string $method,
             (array_key_exists('inherit_profile', $settings) && ($tool === null || $settings['inherit_profile'] !== true || isset($settings['save_profile'])))) {
             throw new InvalidArgumentException('Invalid save profile');
         }
+        foreach (['storage_reserve_mib', 'ram_reserve_mib', 'ram_reserve_percent'] as $field) {
+            if (array_key_exists($field, $settings) && ($tool === null || !is_int($settings[$field]) ||
+                $settings[$field] < 0 || $settings[$field] > ($field === 'ram_reserve_percent' ? 100 : 4294967295))) {
+                throw new InvalidArgumentException('Invalid update reserve');
+            }
+        }
         if (array_key_exists('release_policy', $settings)) {
             $policy = $settings['release_policy'];
-            if ($tool === null || (!in_array($policy, ['latest_stable', 'verified_only'], true) &&
+            if ($tool === null || (!in_array($policy, ($tool === 'claude' ? ['latest_stable', 'latest'] : ['latest_stable']), true) &&
                 !(is_array($policy) && array_keys($policy) === ['pinned'] && $validVersion($policy['pinned'])))) {
                 throw new InvalidArgumentException('Invalid release policy');
             }
@@ -75,7 +83,7 @@ function ai_manager_request(array $request, bool $authenticated, string $method,
         if (isset($settings['backup_interval_minutes']) && !in_array($settings['backup_interval_minutes'], [5, 15, 30, 60], true)) {
             throw new InvalidArgumentException('Invalid backup interval');
         }
-        if ($tool === null && (isset($settings['defer_while_active']) || isset($settings['enabled']) || isset($settings['automatic_updates']))) {
+        if ($tool === null && (isset($settings['upstream_enabled']) || isset($settings['defer_while_active']) || isset($settings['enabled']) || isset($settings['automatic_updates']))) {
             throw new InvalidArgumentException('Select a tool');
         }
         return ['arguments' => ['__internal', 'settings'], 'stdin' => json_encode($settings, JSON_THROW_ON_ERROR)];
@@ -88,11 +96,11 @@ function ai_manager_request(array $request, bool $authenticated, string $method,
         if (!is_int($offset) || $offset < 0 || $offset > 1000000) throw new InvalidArgumentException('Invalid session offset');
         return ['arguments' => ['sessions', '--tool', $tool, '--offset', (string)$offset, '--json'], 'stdin' => ''];
     }
-    if ($action === 'restore-version') {
+    if (in_array($action, ['restore-version', 'rollback', 'accept-version'], true)) {
         if (($request['confirm'] ?? null) !== true || !$validVersion($request['version'] ?? null)) {
             throw new InvalidArgumentException('Confirm the configured release');
         }
-        return ['arguments' => ['__internal', 'restore-version', '--tool', $tool, '--version', $request['version'], '--confirm'], 'stdin' => ''];
+        return ['arguments' => ['__internal', $action, '--tool', $tool, '--version', $request['version'], '--confirm'], 'stdin' => ''];
     }
     if ($action === 'usage') {
         return ['arguments' => ['__internal', 'usage', '--tool', $tool], 'stdin' => ''];

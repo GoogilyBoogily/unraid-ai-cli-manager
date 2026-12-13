@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0 — Signed upstream releases
+
+- Existing installations keep saving state. Review the channel and automatic update setting for each agent before enabling vendor downloads. Fresh installations use stable releases. Program rollback preserves user state.
+- Verify Claude manifests and Codex Sigstore bundles. Reserve RAM and storage for saves. Protect pending recovery points until acceptance.
+
 ## 0.1.6 — AI Agent Manager
 
 - Rename the Settings page and notification labels. Update filters matching the old display name. Plugin paths and executable names stay the same.

@@ -31,7 +31,7 @@ Icon="terminal"
 #ai-cli-manager [data-notices]:empty {display:none}
 #ai-cli-manager [data-notices] {border-left:3px solid #f58220;padding-left:.8em;white-space:pre-line}
 </style>
-<div class="aim-pilot"><strong>Pilot</strong> CLI installs and updates require an approved release. Server validation is in progress.</div>
+<div class="aim-pilot"><strong>Pilot</strong> Review update settings for existing installations. Server validation is in progress.</div>
 <nav aria-label="Manager views">
 <?php foreach (['Overview','Configuration','Storage','Diagnostics'] as $view): ?>
 <button type="button" data-view="<?=$view?>" aria-pressed="<?=$view === 'Overview' ? 'true' : 'false'?>"><?=$view?></button>
@@ -71,9 +71,12 @@ Icon="terminal"
 <div data-panel="Configuration" hidden>
 <label><input type="checkbox" data-setting="enabled"> Enabled</label>
 <label><input type="checkbox" data-setting="automatic_updates"> Automatic updates (daily at 04:00 server time)</label>
+<label><input type="checkbox" data-setting="upstream_enabled"> Allow vendor downloads after review</label>
 <label>Release policy <select data-release>
-<option value="latest_stable">Latest stable in approved catalog</option>
-<option value="verified_only">Highest verified version</option>
+<option value="latest_stable">Vendor stable</option>
+<?php if ($tool === 'claude'): ?><option value="latest">Latest release</option><?php endif; ?>
+<option value="verified_only" disabled>Legacy policy · choose a channel</option>
+<option value="pin">Pin a version…</option>
 </select></label>
 <?php if ($tool === 'claude'): ?>
 <label><input type="checkbox" data-setting="defer_while_active"> Wait for active sessions before updating</label>
@@ -98,6 +101,7 @@ Icon="terminal"
 <button type="button" data-action="restore" disabled>Restore</button>
 <button type="button" data-action="backup" disabled>Save State</button>
 <button type="button" data-action="update" disabled>Update Now</button>
+<span data-releases></span>
 <button type="button" data-action="restore-version" hidden>Restore configured version</button>
 </div>
 <details data-technical>
@@ -115,6 +119,10 @@ Icon="terminal"
 <details open data-panel="Diagnostics" hidden><summary>Recent job results</summary><ol data-events></ol></details>
 <details open data-panel="Storage" hidden>
 <summary>Storage usage and location</summary>
+<p>Updates leave the larger of the two RAM reserves available. State saves take priority.</p>
+<label>Storage reserve (MiB) <input type="number" min="0" max="4294967295" data-reserve="storage_reserve_mib" required></label>
+<label>RAM reserve (MiB) <input type="number" min="0" max="4294967295" data-reserve="ram_reserve_mib" required></label>
+<label>RAM reserve (%) <input type="number" min="0" max="100" data-reserve="ram_reserve_percent" required></label>
 <button type="button" data-action="usage">Measure storage</button>
 <div data-usage></div>
 <p>Stored programs run as root. Choose a trusted private folder inside a mounted share or pool. Its parent must already exist. The original folder stays in place.</p>

@@ -18,7 +18,7 @@ const STALE: ManagerError = ManagerError::Rejected(
     "refresh storage usage and confirm the selected item again",
 );
 
-fn regular_json(path: &Path) -> Result<Value> {
+pub(super) fn regular_json(path: &Path) -> Result<Value> {
     if !path
         .symlink_metadata()
         .context("cannot inspect ownership record")?
@@ -31,8 +31,8 @@ fn regular_json(path: &Path) -> Result<Value> {
     )?)
 }
 
-fn obsolete_packages(root: &Path, tool: Tool) -> Result<Vec<String>> {
-    let mut referenced = HashSet::new();
+pub(super) fn obsolete_packages(root: &Path, tool: Tool) -> Result<Vec<String>> {
+    let mut referenced: HashSet<_> = super::Updates::read(root)?.retained().collect();
     for entry in fs::read_dir(root.join("generations")).context("cannot read generations")? {
         let entry = entry.context("cannot inspect generation")?;
         if !entry
@@ -133,27 +133,59 @@ fn legacy_identifier(environment: &Environment, tool: Tool, root: &Path) -> Resu
     Ok(Some(policy.to_owned()))
 }
 
-fn measure(root: &Path) -> Result<(u64, u64)> {
+#[derive(Default, serde::Serialize)]
+struct Usage {
+    physical_bytes: u64,
+    logical_bytes: u64,
+    reclaimable_bytes: u64,
+}
+
+fn measure(root: &Path, previous: Option<&str>, obsolete: &[String]) -> Result<(u64, u64, Value)> {
+    let mut components = std::collections::BTreeMap::<&str, Usage>::new();
     let mut sizes = HashMap::new();
+    let mut stored = 0u64;
     let mut shared = 0u64;
     for path in tools::walk(root)? {
-        let metadata = path
+        let meta = path
             .symlink_metadata()
             .context("cannot measure stored file")?;
-        if metadata.is_file()
-            && sizes
-                .insert((metadata.dev(), metadata.ino()), metadata.len())
-                .is_some()
-        {
-            shared = shared.saturating_add(metadata.len())
+        if !meta.is_file() {
+            continue;
+        }
+        let relative = path.strip_prefix(root).expect("walk yields descendants");
+        let mut parts = relative.iter();
+        let name = parts.next().and_then(|v| v.to_str());
+        let id = parts.next().and_then(|v| v.to_str());
+        let (component, removable) = match name {
+            Some("packages") => (
+                "packages",
+                id.is_some_and(|v| obsolete.iter().any(|key| key == v)),
+            ),
+            Some("generations") => ("state", previous.is_some() && previous == id),
+            Some("legacy-migration-backup") => ("legacy", false),
+            _ => ("other", false),
+        };
+        let usage = components.entry(component).or_default();
+        usage.logical_bytes = usage.logical_bytes.saturating_add(meta.len());
+        let inode = (meta.dev(), meta.ino());
+        let physical = meta.blocks().saturating_mul(512);
+        let links = sizes.entry(inode).or_insert(0u64);
+        if *links == 0 {
+            stored = stored.saturating_add(meta.len());
+            usage.physical_bytes = usage.physical_bytes.saturating_add(physical);
+        } else {
+            shared = shared.saturating_add(meta.len());
+        }
+        if removable && *links != u64::MAX {
+            *links = links.saturating_add(1);
+            if *links == meta.nlink() {
+                usage.reclaimable_bytes = usage.reclaimable_bytes.saturating_add(physical)
+            }
+        } else {
+            *links = u64::MAX;
         }
     }
-    Ok((
-        sizes
-            .values()
-            .fold(0u64, |total, size| total.saturating_add(*size)),
-        shared,
-    ))
+    Ok((stored, shared, serde_json::to_value(components)?))
 }
 
 pub(crate) fn usage(environment: &Environment, tool: Tool) -> Result<OperationOutcome> {
@@ -161,20 +193,23 @@ pub(crate) fn usage(environment: &Environment, tool: Tool) -> Result<OperationOu
     let root = lease.root();
     finish_publication(&root)?;
     let (_, current) = selected(environment, &lease, tool, "current", true)?.ok_or(STALE)?;
+    let updates = super::Updates::read(&root)?;
     let previous = selected(environment, &lease, tool, "previous", true)?
         .map(|(_, manifest)| manifest.generation_identifier)
         .filter(|id| {
-            Some(id) == current.predecessor_identifier.as_ref()
+            !updates.protects(id)
+                && Some(id) == current.predecessor_identifier.as_ref()
                 && id != &current.generation_identifier
         });
-    let (stored, shared) = measure(&root)?;
+
     let packages = if super::recovery_warning(&root)?.is_some() {
         Vec::new()
     } else {
         obsolete_packages(&root, tool)?
     };
+    let (stored, shared, components) = measure(&root, previous.as_deref(), &packages)?;
     Ok(OperationOutcome::unchanged(
-        json!({"stored_bytes":stored,"shared_bytes":shared,"previous":previous,"packages":packages,"legacy":legacy_identifier(environment,tool,&root)?}),
+        json!({"components":components,"stored_bytes":stored,"shared_bytes":shared,"previous":previous,"packages":packages,"legacy":legacy_identifier(environment,tool,&root)?}),
     ))
 }
 
@@ -192,7 +227,8 @@ pub(crate) fn cleanup(
         CleanupKind::Previous => {
             let (path, previous) =
                 selected(environment, &lease, tool, "previous", true)?.ok_or(STALE)?;
-            if identifier != previous.generation_identifier
+            if super::Updates::read(&root)?.protects(identifier)
+                || identifier != previous.generation_identifier
                 || current.predecessor_identifier.as_deref() != Some(identifier)
                 || identifier == current.generation_identifier
             {

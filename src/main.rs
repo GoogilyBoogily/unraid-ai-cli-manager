@@ -88,6 +88,22 @@ enum Action {
 enum InternalAction {
     Monitor,
     Watchdog,
+    Rollback {
+        #[arg(long, value_enum)]
+        tool: Tool,
+        #[arg(long)]
+        version: String,
+        #[arg(long, required = true)]
+        confirm: bool,
+    },
+    AcceptVersion {
+        #[arg(long, value_enum)]
+        tool: Tool,
+        #[arg(long)]
+        version: String,
+        #[arg(long, required = true)]
+        confirm: bool,
+    },
     RestoreVersion {
         #[arg(long, value_enum)]
         tool: Tool,
@@ -204,21 +220,23 @@ fn run(arguments: Arguments) -> Result<Value> {
                 tool,
                 version,
                 confirm,
-            } => {
-                if !confirm || operations::version_numbers(&version).is_none() {
-                    return Err(ManagerError::Rejected(
-                        "invalid_version",
-                        "confirm a numeric release",
-                    ));
-                }
-                jobs::submit(
-                    &environment,
-                    tool,
-                    Operation::RestoreVersion { version },
-                    false,
-                    600_000,
-                )
-            }
+            } => submit_version(&environment, tool, version, confirm, |version| {
+                Operation::RestoreVersion { version }
+            }),
+            InternalAction::Rollback {
+                tool,
+                version,
+                confirm,
+            } => submit_version(&environment, tool, version, confirm, |version| {
+                Operation::Rollback { version }
+            }),
+            InternalAction::AcceptVersion {
+                tool,
+                version,
+                confirm,
+            } => submit_version(&environment, tool, version, confirm, |version| {
+                Operation::AcceptVersion { version }
+            }),
             InternalAction::Tick { operation, tool } => match operation {
                 ScheduledOperation::Backup => {
                     jobs::scheduled(&environment, tool, Operation::Backup)
@@ -381,4 +399,20 @@ fn main() {
             std::process::exit(1);
         }
     }
+}
+
+fn submit_version(
+    environment: &Environment,
+    tool: Tool,
+    version: String,
+    confirm: bool,
+    action: fn(String) -> Operation,
+) -> Result<serde_json::Value> {
+    if !confirm || operations::version_numbers(&version).is_none() {
+        return Err(ManagerError::Rejected(
+            "invalid_version",
+            "confirm a numeric release",
+        ));
+    }
+    jobs::submit(environment, tool, action(version), false, 600_000)
 }

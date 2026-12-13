@@ -25,6 +25,14 @@ for package in sorted(metadata['packages'], key=lambda package: (package['name']
     texts = {path for path in source.rglob('*') if path.is_file() and path.name.upper().startswith(('LICENSE', 'COPYING', 'NOTICE', 'COPYRIGHT', 'UNLICENSE'))}
     if package['license_file']:
         texts.add(source / package['license_file'])
+    texts.update(path for path in (source / "LICENSES").glob("*.txt") if path.is_file())
+    if not texts and (package["name"], package["version"], package["license"]) == ("cx448", "0.1.1", "BSD-3-Clause"):
+        # The crate ships copyright notices in src and declares BSD-3-Clause without a license file.
+        destination = output / "cx448-0.1.1"
+        destination.mkdir(exist_ok=True)
+        shutil.copyfile(pathlib.Path(__file__).with_name("cx448-0.1.1.BSD"), destination / "LICENSE")
+        index.append("cx448 0.1.1: BSD-3-Clause\n")
+        continue
     if not texts:
         raise SystemExit(f"Missing license texts for {package['name']} {package['version']}")
     destination = output / f"{package['name']}-{package['version']}"

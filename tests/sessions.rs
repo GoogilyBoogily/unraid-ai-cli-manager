@@ -188,11 +188,11 @@ fn codex_end_does_not_infer_intent() {
     assert_eq!(report["sessions"][0]["resume"], "codex resume thr_123");
 }
 #[test]
-fn failed_catalog_lookup_and_damaged_events_do_not_disable_local_sessions() {
+fn pending_policy_review_and_damaged_events_do_not_disable_local_sessions() {
     let f = setup();
     f.write("run/ai-cli-manager/events-claude.json", "invalid");
     let update = f.wait(&f.json(&["update", "--tool", "claude"]));
-    assert_eq!(update["error_code"], "unapproved_target");
+    assert_eq!(update["error_code"], "review_required");
     let status = f.json(&["status", "--tool", "claude"]);
     assert_eq!(
         status["tools"]["claude"]["accepting_sessions"], true,
@@ -200,6 +200,6 @@ fn failed_catalog_lookup_and_damaged_events_do_not_disable_local_sessions() {
     );
     assert_eq!(
         status["tools"]["claude"]["events"][0]["code"],
-        "unapproved_target"
+        "review_required"
     );
 }

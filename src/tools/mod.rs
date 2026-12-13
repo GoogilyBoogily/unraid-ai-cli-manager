@@ -744,7 +744,7 @@ pub(crate) fn install_launchers(
     Ok(())
 }
 
-fn replace_link(target: &Path, path: &Path) -> Result<()> {
+pub(crate) fn replace_link(target: &Path, path: &Path) -> Result<()> {
     if fs::read_link(path).is_ok_and(|existing| existing == target) {
         return Ok(());
     }

@@ -205,6 +205,12 @@ pub(crate) enum Operation {
     Install,
     Update,
     ScheduledUpdate,
+    AcceptVersion {
+        version: String,
+    },
+    Rollback {
+        version: String,
+    },
     RestoreVersion {
         version: String,
     },
@@ -226,6 +232,7 @@ pub(crate) enum SaveProfile {
 pub(crate) enum ReleasePolicy {
     #[default]
     LatestStable,
+    Latest,
     VerifiedOnly,
     Pinned(String),
 }
@@ -233,6 +240,14 @@ pub(crate) enum ReleasePolicy {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ToolSettings {
+    #[serde(default = "default_storage_reserve_mib")]
+    pub(crate) storage_reserve_mib: u32,
+    #[serde(default = "default_ram_reserve_mib")]
+    pub(crate) ram_reserve_mib: u32,
+    #[serde(default = "default_ram_reserve_percent")]
+    pub(crate) ram_reserve_percent: u32,
+    #[serde(default)]
+    pub(crate) upstream_enabled: bool,
     #[serde(default)]
     pub(crate) release_policy: ReleasePolicy,
     #[serde(default)]
@@ -248,6 +263,10 @@ pub(crate) struct ToolSettings {
 impl Default for ToolSettings {
     fn default() -> Self {
         Self {
+            storage_reserve_mib: default_storage_reserve_mib(),
+            ram_reserve_mib: default_ram_reserve_mib(),
+            ram_reserve_percent: default_ram_reserve_percent(),
+            upstream_enabled: false,
             release_policy: ReleasePolicy::default(),
             defer_while_active: false,
             save_profile: None,
@@ -316,6 +335,21 @@ impl Settings {
         }
         for tool in Tool::ALL {
             crate::storage::validate_path(self.storage_path(tool))?;
+            let selected = self.tool(tool);
+            if selected.ram_reserve_percent > 100 {
+                return Err(ManagerError::Rejected(
+                    "invalid_settings",
+                    "choose a RAM reserve between 0 and 100 percent",
+                ));
+            }
+            if (selected.release_policy == ReleasePolicy::VerifiedOnly && selected.upstream_enabled)
+                || (selected.release_policy == ReleasePolicy::Latest && tool != Tool::Claude)
+            {
+                return Err(ManagerError::Rejected(
+                    "invalid_settings",
+                    "select a supported vendor channel or pin",
+                ));
+            }
             if let ReleasePolicy::Pinned(version) = &self.tool(tool).release_policy
                 && crate::operations::version_numbers(version).is_none()
             {
@@ -347,4 +381,16 @@ impl Settings {
         }
         Ok(())
     }
+}
+
+fn default_storage_reserve_mib() -> u32 {
+    5120
+}
+
+fn default_ram_reserve_mib() -> u32 {
+    1024
+}
+
+fn default_ram_reserve_percent() -> u32 {
+    5
 }

@@ -410,7 +410,7 @@ pub(crate) fn cancel(environment: &Environment, tool: Tool) -> Result<()> {
 
 impl JobRecord {
     pub(crate) fn admission_refusal(&self) -> bool {
-        self.expected_refusal() || self.error_code.as_deref() == Some("unapproved_target")
+        self.expected_refusal() || self.error_code.as_deref() == Some("review_required")
     }
     pub(crate) fn expected_refusal(&self) -> bool {
         matches!(

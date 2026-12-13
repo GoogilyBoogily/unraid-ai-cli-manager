@@ -1,5 +1,13 @@
 # Desktop validation
 
+## 0.2.0 desktop verification on 2026-12-13
+
+On x86_64 Linux with Rust 1.96.0, `packaging/verify.sh` passed 156 test executions across both feature configurations and package verification. The static musl build passed. Local archive SHA256 was `b8ff37a6941f184ebd783d6bdd55e7d6a9348178464a5ed9a58361028fad7837`. Local manifest SHA256 was `c269321e4d1b67f73f6d5ea3595cd8c01533ae3fc429d71ee3121795ac80fa7e`. Use the CI artifact and its own checksums for deployment.
+
+Disposable homes with real downloads exercised Claude 2.1.332 → 2.1.346 → offline rollback. A modified RAM executable failed comparison before execution. Codex 0.177.4 → 0.177.3 → 0.177.4 exercised Cosign 3.1.6, the package ownership probe, cached verifier, launcher selection and dedicated daemon staging. The daemon selector and saved CLI matched after both switches. Running process tests used disposable stand-ins. No authenticated session, live daemon restart, array event or reboot was tested. A failure to write the ownership journal after publishing a package can leave an untracked release. Cleanup leaves unproven files alone.
+
+The read-only BadDong check found pilot 0.1.5, GNU tar 1.35, gzip 1.15 and curl 8.23.0. Claude reported ready. Codex reported native update policy drift. Live upgrade, policy repair, shutdown and cold boot remain open. Independent review used Claude Opus 5.5 and passed after revisions.
+
 ## Desktop verification on 2026-12-12
 
 The local working tree on `feat/desktop-manager` was tested before commit. Run `packaging/verify.sh` on the reviewed commit to reproduce the checks and generate the two release checksums. No production data or remote server was used.

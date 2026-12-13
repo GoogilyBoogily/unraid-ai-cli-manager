@@ -324,6 +324,9 @@ pub(crate) fn run_path(
                 .context("cannot duplicate command diagnostics")?,
         )
         .process_group(0);
+    if home.is_some() {
+        command.env_clear();
+    }
     let default_home = environment.path("/root");
     let home = home.unwrap_or(&default_home);
     command
@@ -343,11 +346,11 @@ pub(crate) fn run_path(
         .env_remove("XDG_RUNTIME_DIR")
         .env_remove("BASH_ENV")
         .env_remove("ENV")
+        .env_remove("TAR_OPTIONS")
+        .env_remove("GZIP")
+        .env("LC_ALL", "C")
         .env("DISABLE_AUTOUPDATER", "1")
-        .env(
-            "PATH",
-            "/root/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-        );
+        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
     let mut child = command.spawn().context("cannot start command")?;
     let remaining = deadline.saturating_duration_since(Instant::now());
     let work_deadline = deadline - (remaining / 4).min(Duration::from_secs(2));

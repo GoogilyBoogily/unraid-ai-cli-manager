@@ -49,7 +49,7 @@ pub(crate) fn reconcile_cron(environment: &Environment) -> Result<()> {
             format!("*/{} * * * *", settings.backup_interval_minutes)
         };
         cron.push_str(&format!("{schedule} /usr/local/sbin/ai-cli-manager __internal tick --operation backup --tool {} >/dev/null 2>&1\n",tool.name()));
-        if selected.automatic_updates {
+        if selected.automatic_updates && selected.upstream_enabled {
             cron.push_str(&format!("0 4 * * * /usr/local/sbin/ai-cli-manager __internal tick --operation update --tool {} >/dev/null 2>&1\n",tool.name()));
         }
     }

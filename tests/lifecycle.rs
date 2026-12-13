@@ -64,6 +64,7 @@ fn stale_update_tick_obeys_off_and_plugin_hook_filters_registration() {
     let mut settings: serde_json::Value =
         serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     settings["claude"]["automatic_updates"] = false.into();
+    settings["codex"]["upstream_enabled"] = true.into();
     fs::write(path, settings.to_string()).unwrap();
     assert_eq!(
         fixture.json(&[
