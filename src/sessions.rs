@@ -16,11 +16,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) mod recovery;
 pub(crate) const FILE: &str = ".ai-cli-manager-sessions.json";
 const LIMIT: u64 = 8 * 1024 * 1024;
 const INVALID: ManagerError =
     ManagerError::Rejected("invalid_sessions", "invalid session metadata");
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone, Copy)]
 enum Event {
     SessionStart,
     Stop,
@@ -40,7 +41,7 @@ enum State {
     Closed,
     Ended,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 struct Session {
     session_id: String,
@@ -88,7 +89,9 @@ fn location(environment: &Environment, tool: Tool) -> Result<PathBuf> {
     Ok(state.join(FILE))
 }
 fn read(environment: &Environment, tool: Tool, days: u16, now: u64) -> Result<Index> {
-    let path = location(environment, tool)?;
+    read_index(location(environment, tool)?, tool, days, now)
+}
+fn read_index(path: PathBuf, tool: Tool, days: u16, now: u64) -> Result<Index> {
     let flags = rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK;
     let file = match fs::OpenOptions::new()
         .read(true)
@@ -217,20 +220,25 @@ pub(crate) fn observe(environment: &Environment, tool: Tool, days: u16) -> Resul
         }
         Err(error) => return Err(error),
     };
+    let reported_cwd = hook.cwd.clone();
     let mut cwd = hook.cwd;
+    let event = hook.hook_event_name;
+    let mut conflict = false;
     if let Some(position) = index
         .sessions
         .iter()
         .position(|s| s.session_id == hook.session_id)
     {
         let previous = index.sessions.remove(position);
-        if !matches!(hook.hook_event_name, Event::SessionStart)
-            && previous.boot == boot
+        if previous.boot == boot
             && previous.owner != owner
             && let Some(previous_owner) = &previous.owner
             && process::alive(previous_owner)?
         {
-            return Ok(());
+            conflict = true;
+            if !matches!(event, Event::SessionStart) {
+                return recovery::conflict(environment, tool, &hook.session_id);
+            }
         }
         cwd = previous.cwd;
     }
@@ -246,18 +254,16 @@ pub(crate) fn observe(environment: &Environment, tool: Tool, days: u16) -> Resul
         }
         Event::SessionEnd => State::Ended,
     };
+    let mut update = Session {
+        session_id: hook.session_id,
+        cwd,
+        last_activity: now,
+        state,
+        boot,
+        owner,
+    };
     if state == State::Open || days > 0 {
-        index.sessions.insert(
-            0,
-            Session {
-                session_id: hook.session_id,
-                cwd,
-                last_activity: now,
-                state,
-                boot,
-                owner,
-            },
-        );
+        index.sessions.insert(0, update.clone());
     }
     let bytes = serde_json::to_vec(&index)?;
     if bytes.len() as u64 > LIMIT {
@@ -266,7 +272,10 @@ pub(crate) fn observe(environment: &Environment, tool: Tool, days: u16) -> Resul
             "session metadata exceeds 8 MiB",
         ));
     }
-    write_live(&location(environment, tool)?, &bytes)
+    write_live(&location(environment, tool)?, &bytes)?;
+    drop(_lock);
+    update.cwd = reported_cwd;
+    recovery::observe(environment, tool, &update, event, conflict)
 }
 
 pub(crate) const TEMP_PREFIX: &str = ".ai-cli-manager-session-tmp-";
@@ -338,6 +347,7 @@ pub(crate) fn list(environment: &Environment, tool: Tool, offset: u32) -> Result
         settings.closed_session_days,
         timestamp()?,
     )?;
+    let recovery = recovery::summary(environment, tool)?;
     let mut rows = Vec::new();
     for session in index.sessions.iter().skip(offset as usize).take(20) {
         let state = match session.state {
@@ -354,10 +364,10 @@ pub(crate) fn list(environment: &Environment, tool: Tool, offset: u32) -> Result
             },
         };
         let command = tool.adapter().hooks.as_ref().and_then(|hooks| hooks.resume);
-        rows.push(json!({"session_id":session.session_id,"cwd":session.cwd,"last_activity":session.last_activity,"state":state,
+        rows.push(json!({"recovery":recovery["sessions"][&session.session_id],"session_id":session.session_id,"cwd":session.cwd,"last_activity":session.last_activity,"state":state,
             "resume":command.map(|prefix| format!("{prefix} {}",session.session_id))}));
     }
     Ok(
-        json!({"schema_version":1,"tool":tool,"sessions":rows,"total":index.sessions.len(),"offset":offset}),
+        json!({"schema_version":1,"recovery_dirty":recovery["dirty"],"tool":tool,"sessions":rows,"total":index.sessions.len(),"offset":offset}),
     )
 }

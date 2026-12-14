@@ -181,7 +181,7 @@ pub(crate) fn schedule_update(environment: &Environment, tool: Tool) -> Result<s
     }
 }
 
-fn daemon_manifest(
+pub(crate) fn daemon_manifest(
     environment: &Environment,
     tool: Tool,
     executable: &Path,

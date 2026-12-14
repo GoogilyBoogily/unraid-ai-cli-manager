@@ -6,7 +6,7 @@ fn socket(env: &Environment) -> PathBuf {
     control(env).join("core.sock")
 }
 
-pub(super) fn running(env: &Environment) -> Result<Option<ProcessIdentity>> {
+pub(crate) fn running(env: &Environment) -> Result<Option<ProcessIdentity>> {
     let Some(bytes) = configuration::read_optional(&control(env).join("server.json"))? else {
         return Ok(None);
     };
@@ -45,6 +45,16 @@ pub(super) fn endpoint(env: &Environment, id: &ProcessIdentity) -> Result<UnixSt
 }
 
 fn rpc(env: &Environment, id: &ProcessIdentity, method: &str, deadline: Instant) -> Result<Value> {
+    call(env, id, method, json!({}), deadline)
+}
+
+pub(crate) fn call(
+    env: &Environment,
+    id: &ProcessIdentity,
+    method: &str,
+    params: Value,
+    deadline: Instant,
+) -> Result<Value> {
     let mut stream = endpoint(env, id)?;
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
@@ -59,11 +69,11 @@ fn rpc(env: &Environment, id: &ProcessIdentity, method: &str, deadline: Instant)
     writeln!(
         stream,
         "{}",
-        json!({"jsonrpc":"2.0","id":1,"method":method,"params":{}})
+        json!({"jsonrpc":"2.0","id":1,"method":method,"params":params})
     )
     .context("cannot request Core operation")?;
     let mut raw = String::new();
-    io::BufReader::new(stream.take(65536))
+    io::BufReader::new(stream.take(4 * 1024 * 1024))
         .read_line(&mut raw)
         .context("cannot read Core reply")?;
     let reply: Value = serde_json::from_str(&raw)?;

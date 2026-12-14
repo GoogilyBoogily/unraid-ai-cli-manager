@@ -1,6 +1,16 @@
 # Desktop validation
 
+## 0.4.0 desktop recovery
+
+The network-isolated UID 0 lab used real Core 0.1.23 and a synthetic Rust agent. It verified interactive hook capture, shutdown intent, cached Core startup, exact resume arguments, a working directory with a space, an idle signal, no task input and no duplicate launch. A missing directory stayed missing. Remapping required confirmation. Dismissal preserved the transcript.
+
+A separate offline Claude Code 2.1.346 probe used a fabricated JSONL conversation and dummy key. Core launched Claude in `/moved` with the original UUID from `/original`. The original marker appeared, SessionStart reported the same UUID and new directory, and Core reported idle. The original transcript remained the only matching file. Conflicting copies require review.
+
+The automated controller has not been verified with authenticated vendor conversations, production mounts, remote clients, real array cycling or a cold boot. Those gates remain open.
+
 ## 0.3.0 desktop verification on 2026-12-13
+
+[CI](https://github.com/GoogilyBoogily/unraid-ai-cli-manager/actions/runs/49182347726) passed at `d1235841d968f2c0b0dbcff2aa08407ec3991592`. Archive SHA256 `b350d8903cc09778e322dc5ad9a9ec5ba6d921089910d86622f24812803410c3`. Manifest SHA256 `28b536bf1fb5cb3930295caad246ba9d651ed878cb458788d5e2bb24bca5a6fe`.
 
 The Linux x86_64 bubblewrap fixture ran the pinned Herdr Core 0.1.23 binary as isolated UID 0 with no network. The confirmed background request installed the local archive. The connector returned the same PID after a repeated start. A disposable terminal blocked disable. The fixture stopped Core within an eight-second budget, discarded RAM and removed download access. Offline startup restored the same Core identity. Disabling idle Core removed the connector.
 

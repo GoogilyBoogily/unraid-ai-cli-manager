@@ -307,4 +307,7 @@ pub(crate) fn shutdown(env: &Environment, deadline: Instant) -> Result<()> {
     }
 }
 
-pub(crate) use service::{connect, require_idle};
+pub(crate) use service::{call, connect, require_idle, running};
+pub(crate) fn service_lock(env: &Environment) -> Result<fs::File> {
+    jobs::lock_file(&control(env).join("service.lock"))
+}

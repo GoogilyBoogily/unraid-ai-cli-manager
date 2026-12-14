@@ -40,6 +40,18 @@ enum Action {
         #[arg(long)]
         json: bool,
     },
+    Recovery {
+        #[arg(value_enum)]
+        decision: sessions::recovery::Decision,
+        #[arg(long, value_enum)]
+        tool: crate::domain::Tool,
+        #[arg(long)]
+        session_id: String,
+        #[arg(long)]
+        cwd: Option<String>,
+        #[arg(long)]
+        confirm: bool,
+    },
     Sessions {
         #[arg(long, value_enum)]
         tool: Tool,
@@ -221,6 +233,13 @@ fn run(arguments: Arguments) -> Result<Value> {
     let environment = Environment::from_process()?;
     match arguments.command {
         Action::Preflight { tool, .. } => preflight::report(&environment, tool),
+        Action::Recovery {
+            tool,
+            decision,
+            session_id,
+            cwd,
+            confirm,
+        } => sessions::recovery::decide(&environment, tool, &session_id, decision, cwd, confirm),
         Action::Sessions { tool, offset, .. } => sessions::list(&environment, tool, offset),
         Action::Status { tool, .. } => operations::status(&environment, tool),
         Action::Internal { action } => match action {

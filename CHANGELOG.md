@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0 — Session recovery
+
+- Track interactive sessions in private per-agent journals. With Core enabled, automatically attempt exact recovery of eligible interrupted sessions. Keep uncertain sessions for review.
+- Add confirmed recovery dismissal and project remapping. Capture intent before stopping managed terminals. Live validation remains pending.
+
 ## 0.3.0 — Optional Herdr Core
 
 - Add confirmed installation and disable controls for Core 0.1.23. Default to disabled. Keep the local socket private and restore saved identity offline.

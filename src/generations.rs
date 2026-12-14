@@ -167,6 +167,17 @@ fn package_root(path: &Path, manifest: &Manifest) -> Result<PathBuf> {
     }
 }
 
+pub(crate) fn recovery_root(
+    env: &Environment,
+    storage: &StorageLease,
+    tool: Tool,
+) -> Result<PathBuf> {
+    let (path, _) = selected(env, storage, tool, "current", false)?.ok_or(
+        ManagerError::Rejected("missing_generation", "no committed conversation state"),
+    )?;
+    Ok(path.join("root").join(tool.persistence().state))
+}
+
 fn selected(
     environment: &Environment,
     storage: &StorageLease,

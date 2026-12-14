@@ -6,7 +6,7 @@ One Unraid plugin for root's host-native Claude Code and Codex installations. Th
 
 **Pilot build. Server validation is in progress.** Installation and adoption have been exercised on one Unraid 7.4.1 host. The package targets x86_64 Unraid 7.3.4 through major version 7. Unraid 8 and prerelease OS versions are excluded. Compatibility bounds aren't a claim that every accepted version has been tested.
 
-**0.3.0 adds [optional Herdr Core](docs/herdr-integration.md).** Leave it disabled on production pending lifecycle validation. Session recovery is still planned.
+**0.4.0 adds [automatic recovery through optional Herdr Core](docs/herdr-integration.md).** Core remains disabled by default. Keep it disabled on production pending lifecycle validation. Enabling Core also enables automatic recovery of eligible interrupted sessions.
 
 **0.2.0 changes how releases are selected.** Existing installations keep monitoring and saving state. For each tool, open Configuration, review the channel and automatic update setting, then enable **Allow vendor downloads after review**. Replace the legacy highest verified policy with a supported channel or a pin. Fresh installations default to stable releases with automatic updates enabled.
 
@@ -25,7 +25,7 @@ The Settings page and notification event name changed from AI CLI Manager to AI 
 - Live state stays in RAM. State saves default to the existing appdata roots. Each tool can [switch to a different mounted folder](docs/recovery.md#change-storage). The manager retains the current and previous recovery points and preserves legacy migration data.
 - Disabling a tool pauses scheduled work. It preserves installed tools, saved state, settings, and native updater suppression. It doesn't reactivate UserScripts.
 - Manual vendor update commands remain available. Unknown versions need attention but may continue validated persistence. The manager never automatically downgrades them.
-- Running user sessions aren't killed. A running Codex daemon isn't updated or restarted. Status reports running daemon versions and pending restarts separately.
+- Updates leave running sessions alone. Array shutdown stops managed Core and its terminals. A running Codex daemon isn't updated or restarted. Status reports running daemon versions and pending restarts separately.
 
 | Tool | Live state | Default persistent root | Launcher |
 | --- | --- | --- | --- |
@@ -85,7 +85,7 @@ If PHP isn't on PATH, set `AI_CLI_MANAGER_PHP` to its CLI executable. For a relo
 
 Fixtures use private temporary roots beneath `/tmp` and synthetic tool packages. `test-support` is required for fixture-root/program overrides. The production build rejects `AI_CLI_MANAGER_TEST_ROOT`, and the package builder checks that guard. Tests don't read or copy production CLI homes. Never package a test-support executable.
 
-`packaging/build.sh` produces `dist/ai-cli-manager-0.3.0-x86_64-1.txz`, `dist/ai-cli-manager.plg`, and `dist/SHA256SUMS`. It checks static ELF linkage, normalizes archive metadata, and embeds the package SHA256 in the manifest. Both the manifest and archive are listed in `SHA256SUMS`. CI and the draft release run the same verification script. It doesn't bundle vendor CLIs or replace system libraries. Codex downloads also need GNU tar and gzip. Runtime requirements are rsync, curl, sha256sum, mountpoint, bash/sh, logger, and Unraid's notify/update_cron helpers. JSON/TOML parsing, SQLite, locks, and time limits are handled by Rust and privately linked SQLite.
+`packaging/build.sh` produces `dist/ai-cli-manager-0.4.0-x86_64-1.txz`, `dist/ai-cli-manager.plg`, and `dist/SHA256SUMS`. It checks static ELF linkage, normalizes archive metadata, and embeds the package SHA256 in the manifest. Both the manifest and archive are listed in `SHA256SUMS`. CI and the draft release run the same verification script. It doesn't bundle vendor CLIs or replace system libraries. Codex downloads also need GNU tar and gzip. Runtime requirements are rsync, curl, sha256sum, mountpoint, bash/sh, logger, and Unraid's notify/update_cron helpers. JSON/TOML parsing, SQLite, locks, and time limits are handled by Rust and privately linked SQLite.
 
 Actual desktop results and review corrections are recorded in [desktop validation](docs/desktop-validation.md). Release packages retain dependency license/notice texts under `/usr/share/doc/ai-cli-manager/licenses`.
 
@@ -162,6 +162,17 @@ A hook records the session ID, first observed directory, activity time and state
 | Closed | Claude reported clear, resume, logout or prompt exit. |
 | Ended | The end hook did not establish intent. Codex reports the same reason for several kinds of termination. |
 
-The manager never launches a terminal or replays a task. Check for an existing session and open the original directory before using the copied command. An unavailable directory leaves the record intact. Missing hooks, untrusted hooks and sessions started before adoption can leave gaps. Review Codex trust after the new SessionStart hook is installed.
+With Core enabled, the manager can reopen an interrupted conversation at an idle prompt. It sends no task input. An interrupted index entry alone cannot trigger recovery. Check for an existing session and open the original directory before using the copied command. An unavailable directory leaves the record intact. Missing hooks, untrusted hooks and sessions started before adoption can leave gaps. Review Codex trust after the new SessionStart hook is installed.
 
 Configuration keeps closed and ended metadata for 30 days by default. Set 0 for open records only or choose up to 365 days. The list filters expired entries immediately. Hooks and state saves prune them. Previous immutable recovery points retain their original data until rotation. Hook input above 64 KiB and indexes above 8 MiB trigger a warning. A malformed index is excluded from the next save. The next valid hook moves a malformed regular index to a private directory under `/root/.ai-cli-manager/session-recovery` and starts a new index. Review the RAM copy before reboot. Interrupted records stay available regardless of retention. If the index fills, the manager reports a warning and preserves existing records.
+
+### Recovery decisions
+
+Check **Session metadata** for recovery intent. The private per-agent journal records eligible interactive sessions even when Core is disabled. Dismiss a recovery without deleting the conversation, or remap a pending project after checking the new location.
+
+```sh
+ai-cli-manager recovery dismiss --tool claude --session-id "$id" --confirm
+ai-cli-manager recovery remap --tool codex --session-id "$id" --cwd "/mnt/user/projects/moved" --confirm
+```
+
+Only use a trusted project directory. The manager never creates it. A remap changes the recovery target and preserves the original transcript location. If a session needs review, check for a surviving terminal and verify the ID and project before manually resuming. Closing a viewer leaves the underlying process alone.

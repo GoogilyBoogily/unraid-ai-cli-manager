@@ -300,6 +300,11 @@
         const info = document.createElement('dl');
         field(info, 'Session', entry.session_id);
         field(info, 'Working directory', entry.cwd);
+        if (entry.recovery) {
+          field(info, 'Recovery', entry.recovery.intent);
+          if (entry.recovery.project !== entry.cwd) field(info, 'Recovery directory', entry.recovery.project);
+          if (entry.recovery.title) field(info, 'Title', entry.recovery.title);
+        }
         field(info, 'Last observed', date(entry.last_activity) + ' · ' + entry.state);
         card.append(info);
         for (const [label, value] of [['ID', entry.session_id], ['directory', entry.cwd], ['resume command', entry.resume]]) {

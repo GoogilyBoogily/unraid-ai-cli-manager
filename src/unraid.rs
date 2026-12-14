@@ -327,7 +327,8 @@ fn drain(
     use serde_json::json;
     let started = Instant::now();
     let deadline = started + budget;
-    let admission_deadline = started + budget / 6;
+    // Cumulative deadlines carry spare time forward and reserve 65s for saves.
+    let admission_deadline = started + budget / 24;
     loop {
         match jobs::lock_file(&environment.path("/run/ai-cli-manager/admission.lock")) {
             Ok(_lock) => break,
@@ -343,17 +344,26 @@ fn drain(
         }
     }
     drain.cancel(environment);
-    if let Err(error) = crate::herdr::shutdown(environment, started + budget / 3) {
-        drain
-            .errors
-            .push(json!({"herdr":crate::domain::SafeFailure::from(&error)}));
-    }
     if let Err(error) = crate::monitor::wait_stopped(environment, admission_deadline) {
         drain
             .errors
             .push(json!({"monitor":crate::domain::SafeFailure::from(&error)}));
     }
-    let backup_deadline = started + budget * 5 / 6;
+    if let Err(error) = crate::sessions::recovery::shutdown(
+        environment,
+        admission_deadline,
+        started + budget * 35 / 120,
+    ) {
+        drain
+            .errors
+            .push(json!({"recovery":crate::domain::SafeFailure::from(&error)}));
+    }
+    if let Err(error) = crate::herdr::shutdown(environment, started + budget * 45 / 120) {
+        drain
+            .errors
+            .push(json!({"herdr":crate::domain::SafeFailure::from(&error)}));
+    }
+    let backup_deadline = started + budget * 110 / 120;
     if !drain.wait_idle(environment, backup_deadline) {
         if !drain.wait_idle(environment, deadline) {
             return Err(ManagerError::Rejected(

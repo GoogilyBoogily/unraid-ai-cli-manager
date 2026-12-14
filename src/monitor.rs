@@ -477,6 +477,16 @@ pub(crate) fn run(environment: &Environment) -> Result<Value> {
             if settings.herdr_enabled {
                 let _ = crate::herdr::watchdog(environment);
             }
+            let warning = environment.path("/run/ai-cli-manager/recovery-error");
+            match crate::sessions::recovery::tick(environment) {
+                Err(error) if error.code() != "busy" => {
+                    crate::environment::write_bytes(&warning, error.code().as_bytes())?
+                }
+                Ok(()) if warning.exists() => {
+                    fs::remove_file(warning).context("cannot clear recovery error")?
+                }
+                _ => {}
+            }
             refresh = Instant::now() + Duration::from_secs(2);
         }
         let now = Instant::now();

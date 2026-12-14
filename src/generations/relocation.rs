@@ -163,6 +163,7 @@ pub(crate) fn relocate(
     choice: StorageChoice,
     deadline: Instant,
 ) -> Result<OperationOutcome> {
+    let _recovery = crate::sessions::recovery::storage_lock(environment, tool)?;
     let _move_lock = jobs::lock_file(&environment.path("/run/ai-cli-manager/storage.lock"))?;
     let settings = environment.settings()?;
     storage::check_overlap(destination, crate::herdr::STORE)?;

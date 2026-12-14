@@ -1,6 +1,6 @@
 # Managed Herdr Core
 
-## Desktop preview in 0.3.0
+## Desktop preview in 0.4.0
 
 Core is optional and disabled by default. Keep production activation pending until the lifecycle gates pass. Test on BadDong before DongDaDong. Each host has an independent identity. Desktop, mods and the iPhone client stay off Unraid.
 
@@ -22,14 +22,17 @@ Codex [0.177.4](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/tui/
 
 A second isolated probe ran a disposable sleep process with `hc run --bg --name restore-1 --label manager=test --cwd "/root/hello world" -- /bin/sleep 12`. A repeated server start returned the same PID. A duplicate live name failed with `name_taken`. The label filtered `hc ls --all --json` correctly but did not appear in its rows. Stopping Core ended the child. This proves neither CLI recovery nor durable close detection. Use an opaque stable terminal name, a manager label and a private name-to-session map. Capture intent before stopping Core.
 
-## Planned session recovery contract
+## Session recovery
 
-1. Serialize each server's start and stop. Verify the share mount and the selected private storage before touching appdata. Restore Core configuration, identity and recovery records to RAM. Keep only durable state under `/mnt/user/appdata/herdr-core`, off flash. Inventory Core's registry format and writer shutdown before choosing a safe snapshot method. Exclude sockets, PIDs, locks and stale launch requests. The manager remains the sole owner of CLI state.
-2. Read `ai-cli-manager status --tool all --json`. Require schema 1 and explicit readiness for each required tool. Require enabled, initialized, ready, operational, idle, accepting_sessions, state_ready conversation recovery, current policy and no restart, session warning or damaged index. Check storage and working directory availability again immediately before launch. Missing reports, ambiguous credentials, failed restore or unavailable storage leave recovery pending. Back off and retry without downloading anything. File presence cannot prove sign-in or that a particular transcript exists.
-3. Probe the existing socket directly. Vendor status commands may launch Core. Reconcile `hc ls --all --json` before creating terminals and after every ambiguous result. Verify exact command syntax and label visibility against the pilot binary. Start Core once the required tools are ready. Do not let one missing project prevent unrelated sessions from recovering.
-4. Page through `ai-cli-manager sessions --tool codex --offset 0 --json` and its Claude equivalent. The manager reports up to 20 rows per page. Its running/interrupted/ended/closed/unconfirmed states cannot establish which terminals Herdr owned or why they stopped. Correlate a managed terminal, CLI process identity, tool, directory and vendor session ID while live. Test whether the hook and Core APIs can establish that mapping reliably. Never infer ownership from the newest conversation or a shared directory.
-5. Persist an active set with durable close records and a unique launch claim per tool and session. Reconcile after supervisor crashes, duplicate events and same-boot restarts. Capture intentional closes while running. Only recover confirmed active sessions from the last checkpoint. Skip closed, already running, unmatched and ambiguous records. Distinguish stop-induced SessionEnd events from intentional closure. An unexpected crash can lose changes since the last durable checkpoint. Measure that window.
-6. Launch with fixed executable paths and argument arrays, using the exact saved cwd and validated ID. Use `claude --resume ID` or `codex resume ID`. Never execute a stored command string, inject a prompt or replay a task. Verify the resumed ID, cwd and idle prompt. Missing projects stay pending. An invalid ID or authentication failure needs review. Do not open a substitute conversation. Use only one recovery mechanism per terminal.
+Tracking runs for initialized, enabled agents. The manager checks the managed executable, terminal, arguments and hook owner. Older session indexes remain evidence only. Each agent stores an atomic, compacted journal in `session-recovery.json` beside its generations. A pending RAM copy survives temporary mount loss within a boot. The sessions response flags it with `recovery_dirty`. A power failure before publication can lose that change. The agent’s normal save still owns conversation contents.
+
+The monitor checks candidates every two seconds. It waits for a verified local Core, restored agents, launch readiness, matching live and committed transcript evidence and the original directory. Missing directories back off to five minutes. Changed project identity, missing transcripts, unsupported policy, ambiguous exits and stale claims require review. Check for elevated user, managed and project settings before attempting a manual resume. Automatic recovery refuses known bypass modes, unrestricted shell grants and Codex full host access. It never adds an elevation flag. Sign-in file presence cannot establish a valid account.
+
+The manager records a claim before sending an argument array through Core. It uses the exact session ID, supported model and effort options, and no prompt. It preserves safe terminal names, records existing titles where available and labels new terminals by project. It allows two outstanding launches and spaces launches by at least three seconds. A matching SessionStart from the claimed process in the target directory and a Core idle report must arrive within 90 seconds. Otherwise review the session. A confirmed fatal signal on a managed terminal permits retries after 10, 30 and 90 seconds. Fifteen healthy minutes reset the retry count. Unexplained disappearance does not trigger a fresh launch.
+
+Closing a client while its agent lives preserves the session. An explicit close reason or dismissal excludes it. During shutdown admission closes, capture precedes managed terminal drain, then Core stops before final agent saves. The cumulative deadlines are 5, 35, 45 and 110 seconds, leaving ten seconds of margin. Independent SSH and multiplexer processes are never signalled by recovery. Any terminal hosted by the managed Core can end when Core stops.
+
+See [recovery decisions](../README.md#recovery-decisions) for confirmed dismissal and directory changes. Disable Core before rolling back to a manager without recovery support. A rollback cannot update the new journal. Recheck outstanding entries before re-enabling recovery.
 
 ## Shutdown and acceptance
 
