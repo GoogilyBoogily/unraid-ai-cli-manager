@@ -20,7 +20,10 @@ permissions:
 concurrency: release-candidate
 jobs:
   candidate:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner
     environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -28,10 +31,6 @@ jobs:
       contents: write
       actions: read
     steps:
-      - name: Require configured release environment
-        env:
-          READY: ${{ vars.RELEASE_APPROVALS_CONFIGURED }}
-        run: test "$READY" = true
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
@@ -44,6 +43,7 @@ jobs:
           rustup show active-toolchain
           packaging/verify.sh
           packaging/reproduce.sh
+          (cd dist && cat SHA256SUMS && sha256sum SHA256SUMS) | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Stage private draft
         if: inputs.stage == 'development'
         env:

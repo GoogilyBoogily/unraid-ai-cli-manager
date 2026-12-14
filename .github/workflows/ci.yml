@@ -24,4 +24,6 @@ jobs:
       - name: Verify and package
         run: packaging/verify.sh
       - name: Compare clean rebuild
-        run: packaging/reproduce.sh
+        run: |
+          packaging/reproduce.sh
+          (cd dist && cat SHA256SUMS && sha256sum SHA256SUMS) | tee -a "$GITHUB_STEP_SUMMARY"

@@ -4,7 +4,7 @@ The plugin has one identity, one numeric version and one archive per release. De
 
 ## Development
 
-1. Review the commit on main. Use the repository's release environment with main-only deployment, required reviewers and self-approval disabled. Set the environment variable `RELEASE_APPROVALS_CONFIGURED=true` only after checking those protections. The variable is an operator acknowledgement. Reviewers must check the actual rules.
+1. Complete independent review before merging to main. The workflow accepts dispatch and reruns only from the repository owner on main. The release environment has no additional protection by default. Restrict deployment branches to main in repository settings. When another maintainer can review releases, add required reviewers and disable self-approval.
 2. Dispatch **Release candidate → development** on main. Public push and pull request checks retain no downloadable bundle. The manual workflow verifies the package and repeats the build in another checkout. It stages a [draft prerelease](https://cli.github.com/manual/gh_release_create) targeting the exact commit. Keep credentials on the desktop.
 3. Record the successful run URL, full source SHA and the printed SHA256SUMS digest independently of the download. Download all five assets from the draft into a new private directory. Compare the digest with the trusted record before checking individual files. From the clean source checkout, run the following with the recorded digest and absolute download path.
 
