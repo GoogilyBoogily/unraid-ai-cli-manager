@@ -1,21 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+lab=$(mktemp -d)
+trap 'rm -rf -- "$lab"' EXIT
 cargo build --locked --features test-support
-rustc --edition 2024 tests/fixtures/recovery_agent.rs -o "${CARGO_TARGET_DIR:-target}/debug/recovery-agent"
+# Cargo can replace the bind mount source while a worker resolves /proc/self/exe.
+cp "${CARGO_TARGET_DIR:-target}/debug/ai-cli-manager" "$lab/manager"
+rustc --edition 2024 tests/fixtures/recovery_agent.rs -o "$lab/recovery-agent"
 timeout 90 bwrap --unshare-all --uid 0 --gid 0 --die-with-parent --new-session \
   --clearenv --setenv HOME /root --setenv SHELL /bin/bash --setenv PATH /usr/bin:/bin \
   --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
   --symlink usr/bin /bin --dev /dev --proc /proc --tmpfs /tmp --dir /root --chdir /root \
   --ro-bind "${HERDR_CORE_ARCHIVE:?provide the pinned archive}" /archive \
-  --ro-bind "${CARGO_TARGET_DIR:-target}/debug/ai-cli-manager" /manager \
-  --ro-bind "${CARGO_TARGET_DIR:-target}/debug/recovery-agent" /agent \
+  --ro-bind "$lab/manager" /manager \
+  --ro-bind "$lab/recovery-agent" /agent \
   --ro-bind /etc/passwd /etc/passwd --ro-bind /etc/group /etc/group \
   /bin/bash -seu <<'SCENARIO'
 set -o pipefail
 umask 077
 r=/tmp/fixture
 export AI_CLI_MANAGER_TEST_ROOT=$r
+trap 'if test -f "$r/run/ai-cli-manager/shutdown-errors.json"; then cat "$r/run/ai-cli-manager/shutdown-errors.json"; fi' EXIT
 mkdir -p "$r"/{root,bin,mnt/user/appdata,var/log/plugins,proc,usr/local/sbin}
 echo ai-cli-manager-fixture-v1 > "$r/.ai-cli-manager-fixture"
 touch "$r"/{.storage-mounted,var/log/plugins/ai-cli-manager.plg}
@@ -42,7 +47,12 @@ status() {
     "$r/root/.local/bin/herdr-core" connect | jq -er '.result.pid'
 }
 pid=$(status)
-for p in logger notify; do ln -s /bin/true "$r/bin/$p"; done
+ln -s /bin/true "$r/bin/logger"
+cat >"$r/bin/notify" <<'NOTIFY'
+#!/bin/sh
+echo "$@" >> /tmp/notifications
+NOTIFY
+chmod 700 "$r/bin/notify"
 mkdir -p "$r/root/.claude/projects/test" "$r/root/.local/share/claude/versions" "$r/project space"
 cp /agent "$r/root/.local/share/claude/versions/1.0.0"
 ln -s ../share/claude/versions/1.0.0 "$r/root/.local/bin/claude"
@@ -57,6 +67,9 @@ for attempt in {1..120}; do
   sleep .05
 done
 test "$state" = succeeded
+/manager __internal settings <<'OPTIONS'
+{"diagnostics":{"saves":true,"updates":true,"initialization":true,"recovery":true,"persistent":false,"size_kib":16,"files":2,"session_summaries":true,"cooldown_minutes":60,"minimum_severity":"normal"}}
+OPTIONS
 journal="$r/mnt/user/appdata/claude-code/session-recovery.json"
 await_active(){
  for attempt in {1..150}; do
@@ -69,6 +82,9 @@ await_active(){
 }
 HC_SESSION=aim HC_SOCKET="$core/core.sock" "$core/hc" run --bg --name lab-agent --cwd "$r/project space" -- "$r/root/.local/bin/claude" >/dev/null
 await_active
+session() { /manager session <<<"$1"; }
+session '{"action":"organize","tool":"claude","id":"abc-123","name":"Research","group":"Labs"}'
+if session '{"action":"stop","tool":"claude","id":"abc-123","instance":"external","confirm":true}'; then exit 1; fi
 ! grep -q DO_NOT_STORE "$journal"
 test "$(wc -l </tmp/launches)" -eq 1
 /manager __internal herdr-worker start
@@ -110,6 +126,29 @@ if /manager recovery remap --tool claude --session-id abc-123 --cwd /moved; then
 /manager recovery remap --tool claude --session-id abc-123 --cwd /moved --confirm
 await_active
 test "$(wc -l </tmp/launches)" -eq 3
+stop_owned(){
+ local instance
+ instance=$(/manager sessions --tool claude --json | jq -er --arg id "$1" '.sessions[]|select(.session_id==$id).recovery.instance')
+ if session "$(jq -nc --arg id "$1" '{action:"stop",tool:"claude",id:$id,instance:"stale",confirm:true}')"; then exit 1; fi
+ session "$(jq -nc --arg id "$1" --arg instance "$instance" '{action:"stop",tool:"claude",id:$id,instance:$instance,confirm:true}')"
+ jq -e --arg id "$1" '.records[$id].intent=="closed"' "$journal"
+}
+jq -e '.records["abc-123"] | .alias=="Research" and .group=="Labs"' "$journal"
+stop_owned abc-123
+session '{"action":"resume","tool":"claude","id":"abc-123","confirm":true}'
+await_active
+test "$(wc -l </tmp/launches)" -eq 4
+session '{"action":"create","tool":"claude","cwd":"/moved","model":"lab","effort":"high","confirm":true}'
+for attempt in {1..100}; do
+ if jq -e '.records["new-123"].intent=="active"' "$journal" >/dev/null; then break; fi
+ sleep .1
+done
+grep -Fx '["--model", "lab", "--effort", "high"]' /tmp/launches
+stop_owned new-123
+test "$(grep -c 'Agent session recovery' /tmp/notifications)" -eq 1
+grep -q '1 resumed' /tmp/notifications
+! grep -Eq 'abc-123|project space|/moved|DO_NOT_STORE' /tmp/notifications
+jq -e '.resumed>=1' "$r/run/ai-cli-manager/session-summary.json"
 /manager recovery dismiss --tool claude --session-id abc-123 --confirm
 /manager __internal shutdown --budget-milliseconds 8000
 jq -e '.records["abc-123"].intent=="dismissed"' "$journal"

@@ -1326,3 +1326,38 @@ fn pending_updates_bound_storage_and_retire_only_managed_releases() {
     }
     assert!(releases.join("unmanaged/note").is_file());
 }
+
+#[test]
+fn repeat_alerts_obey_cooldown_and_severity() {
+    let f = common::Fixture::new();
+    f.mount();
+    f.manager_programs();
+    f.claude("1.0.0");
+    f.executable(
+        "bin/notify",
+        "#!/bin/sh\necho \"$@\" >> \"$AI_CLI_MANAGER_TEST_ROOT/messages\"\n",
+    );
+    let save = || f.wait(&f.json(&["backup", "--tool", "claude"]));
+    assert_eq!(save()["state"], "succeeded");
+    let mut prefs = json!({"diagnostics":{"saves":true,"updates":true,"initialization":true,"recovery":true,"persistent":false,"size_kib":16,"files":2,"minimum_severity":"alert","cooldown_minutes":1,"session_summaries":true}});
+    assert!(change_policy(&f, prefs.clone()));
+    prefs["diagnostics"]["cooldown_minutes"] = json!(1441);
+    assert!(!change_policy(&f, prefs));
+    f.executable("bin/rsync", "#!/bin/sh\nexit 23\n");
+    let messages = || fs::read_to_string(f.root().join("messages")).unwrap();
+    for _ in 0..2 {
+        assert_eq!(save()["state"], "failed");
+    }
+    assert_eq!(messages().lines().count(), 1);
+    let path = f
+        .root()
+        .join("run/ai-cli-manager/notification-claude-save.json");
+    let mut marker: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    marker["time"] = json!(1);
+    fs::write(path, marker.to_string()).unwrap();
+    assert_eq!(save()["state"], "failed");
+    assert_eq!(messages().lines().count(), 2);
+    f.executable("bin/rsync", "#!/bin/sh\nexec /usr/bin/rsync \"$@\"\n");
+    assert_eq!(save()["state"], "succeeded");
+    assert!(!messages().contains("recovered"));
+}

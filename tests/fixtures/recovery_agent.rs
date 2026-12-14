@@ -7,7 +7,8 @@ fn main() {
         println!("1.0.0 (Claude Code)");
         return;
     }
-    assert!(args.is_empty() || args == ["--resume", "abc-123"]);
+    let new = args == ["--model", "lab", "--effort", "high"];
+    assert!(new || args.is_empty() || args == ["--resume", "abc-123"]);
     assert_eq!(
         std::env::current_dir().unwrap().to_str(),
         Some(if std::path::Path::new("/tmp/remapped").exists() {
@@ -34,7 +35,12 @@ fn main() {
     hook.stdin
         .take()
         .unwrap()
-        .write_all(event.replace("/project space", dir).as_bytes())
+        .write_all(
+            event
+                .replace("/project space", dir)
+                .replace("abc-123", if new { "new-123" } else { "abc-123" })
+                .as_bytes(),
+        )
         .unwrap();
     assert!(hook.wait().unwrap().success());
     print!("\x1b]7501;state=idle\x1b\\");

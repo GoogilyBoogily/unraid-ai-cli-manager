@@ -15,6 +15,15 @@ pub(super) fn address(v: &str) -> bool {
         .is_some_and(|n| !n.is_empty() && n.len() < 18 && n.bytes().all(|b| b.is_ascii_digit()))
 }
 impl Preferences {
+    pub(super) fn append(&self, tool: Tool, args: &mut Vec<String>) -> Result<()> {
+        if let Some(model) = &self.model {
+            args.extend(["--model".into(), model.clone()]);
+        }
+        if let Some(effort) = &self.effort {
+            args.extend(tool.effort_args(effort).ok_or(INVALID_RECORD)?);
+        }
+        Ok(())
+    }
     pub(super) fn valid(&self, tool: Tool) -> bool {
         self.model
             .as_deref()
@@ -371,24 +380,38 @@ pub(super) fn transcript_file(
     Ok(found)
 }
 
+pub(super) fn permitted(env: &Environment, tool: Tool, cwd: &str) -> Result<bool> {
+    Ok(
+        safe_policy(&env.path("/root").join(tool.persistence().state), tool)?
+            && safe_layers(env, tool, cwd)?,
+    )
+}
 pub(super) fn verified(
     env: &Environment,
     lease: &StorageLease,
     tool: Tool,
     id: &str,
     e: &Entry,
+    explicit: bool,
 ) -> Result<bool> {
     let live = env.path("/root").join(tool.persistence().state);
     let (saved, staging) = crate::generations::recovery_root(env, lease, tool)?;
-    if !safe_policy(&live, tool)? || !safe_layers(env, tool, &e.cwd)? {
+    if !permitted(env, tool, &e.cwd)? {
         return Err(INVALID_RECORD);
     }
-    let index = read_index(saved.join(FILE), tool, 0, timestamp()?)?;
-    let matches = |s: &Session| s.session_id == id && s.cwd == e.original && s.state == State::Open;
+    let days = if explicit {
+        env.settings()?.closed_session_days
+    } else {
+        0
+    };
+    let index = read_index(saved.join(FILE), tool, days, timestamp()?)?;
+    let matches = |s: &Session| {
+        s.session_id == id && s.cwd == e.original && (explicit || s.state == State::Open)
+    };
     if index.tool != tool
         || index.version != 1
         || !index.sessions.iter().any(matches)
-        || !read(env, tool, 0, timestamp()?)?
+        || !read(env, tool, days, timestamp()?)?
             .sessions
             .iter()
             .any(matches)

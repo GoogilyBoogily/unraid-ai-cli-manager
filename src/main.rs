@@ -38,6 +38,8 @@ struct Arguments {
 enum Action {
     /// Queue a Skillshare request from JSON on stdin.
     Skillshare,
+    /// Manage a session from JSON on stdin.
+    Session,
     /// Read one provider registry request as JSON from stdin.
     Providers,
     /// Launch an interactive agent with its explicit provider assignment.
@@ -257,6 +259,7 @@ fn execute_operation(
 fn run(arguments: Arguments) -> Result<Value> {
     let environment = Environment::from_process()?;
     match arguments.command {
+        Action::Session => sessions::recovery::request(&environment),
         Action::Skillshare => skillshare::request(&environment),
         Action::Providers => providers::request(&environment),
         Action::Launch { tool } => providers::launch(&environment, tool),

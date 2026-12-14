@@ -203,3 +203,26 @@ fn pending_policy_review_and_damaged_events_do_not_disable_local_sessions() {
         "review_required"
     );
 }
+
+#[test]
+fn session_control_rejects_untrusted_arguments_and_missing_terminals() {
+    let fixture = setup();
+    for payload in [
+        json!({"action":"create","tool":"claude","cwd":"/root","confirm":false}),
+        json!({"action":"create","tool":"claude","cwd":"/root","confirm":true,"argv":["SECRET"]}),
+        json!({"action":"create","tool":"codex","cwd":"/root","model":"--SECRET","confirm":true}),
+        json!({"action":"create","tool":"pi","cwd":"/root","effort":"high","confirm":true}),
+        json!({"action":"create","tool":"claude","cwd":"/root/../root","confirm":true}),
+        json!({"action":"organize","tool":"claude","name":"private\nSECRET","id":"abc"}),
+        json!({"action":"stop","tool":"claude","id":"abc","instance":"stale","confirm":true}),
+        json!({"action":"retry","tool":"codex","id":"abc","confirm":true}),
+    ] {
+        assert!(!input(&fixture, &["session"], payload));
+    }
+    assert!(
+        !fixture
+            .root()
+            .join("run/ai-cli-manager/claude-recovery/launch.json")
+            .exists()
+    );
+}

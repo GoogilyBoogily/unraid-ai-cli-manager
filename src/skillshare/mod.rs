@@ -282,7 +282,6 @@ pub(crate) fn worker(env: &Environment, background: bool) -> Result<Value> {
     let dir = base(env, req.tool);
     environment::private_directory(&dir)?;
     let mut report = status(env, req.tool)?;
-    let prior = report["error"].clone();
     report["action"] = json!(req.action);
     report["revision"] = Value::Null;
     let mut worker = env.clone();
@@ -301,15 +300,12 @@ pub(crate) fn worker(env: &Environment, background: bool) -> Result<Value> {
     );
     environment::write_json(&dir.join("status.json"), &report)?;
     if !env.stopping()
-        && report["error"] != prior
-        && matches!(error, Some("skillshare_conflict" | "skillshare_trust"))
+        && matches!(
+            error,
+            None | Some("skillshare_conflict" | "skillshare_trust")
+        )
     {
-        crate::unraid::notify(
-            env,
-            "Skillshare needs review",
-            "Check the source and local changes in AI Agent Manager.",
-            "warning",
-        )?;
+        crate::diagnostics::skillshare(env, req.tool, error)?;
     }
     result.map(|_| json!({"done":true}))
 }

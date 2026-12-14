@@ -1,5 +1,15 @@
 # Desktop validation
 
+## 0.8.0 desktop dashboard and session controls
+
+The isolated Core lab in `tests/herdr-core.sh` uses a synthetic agent to check session organization, external and stale stop refusals, confirmed stops, exact-ID resume after remapping and typed creation. The pinned Core rejected names longer than 32 characters. Generated names now fit that limit. Chromium checks used rendered PHP and mocked responses at 390 and 1440 pixels for the eight views, session controls, text escaping and Skillshare navigation.
+
+On a disposable Unraid host, check both themes, disabled agents, authentication expiry, session ownership, actual idle prompts and notification delivery. Confirm that private project paths and session IDs stay out of alerts. Real agent recovery and lifecycle checks remain release gates.
+
+## 0.7.0 CI artifact
+
+[CI](https://github.com/GoogilyBoogily/unraid-ai-cli-manager/actions/runs/49196231078) passed at `91857a6cf554303f83c917491c0e616aa1c6dc8f`. Package SHA256 `3bdde48b3f6ddfce3383bb7ee3055c45a642e37b65a08c8f359d35543a6a90f9`. Manifest SHA256 `8d56455f5c90b8d3e779e2698299dee4ec68517625e43f36ddb5ba41ba077b1c`.
+
 ## 0.7.0 desktop Skillshare
 
 Run `SKILLSHARE_ARCHIVE=/path/to/skillshare_0.38.6_linux_amd64.tar.gz bash tests/skillshare-archive.sh` with bubblewrap, jq and rsync. The network-isolated root lab serves the official archive from a fixture, installs the verified binary, imports a synthetic skill, restores offline with the source absent, updates through the cached CLI and rolls back. Rust fixtures cover strict approval, local edits, deletion, failed saves, isolation, source changes, worker admission and conflicting links. Chromium checks used rendered PHP and mocked responses at 390 and 1440 pixels.

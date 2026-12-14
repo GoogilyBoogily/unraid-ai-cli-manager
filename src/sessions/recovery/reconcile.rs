@@ -1,15 +1,15 @@
 use super::*;
 
-fn terminals(env: &Environment, server: &ProcessIdentity, deadline: Instant) -> Result<Vec<Value>> {
+pub(super) fn terminals(
+    env: &Environment,
+    server: &ProcessIdentity,
+    deadline: Instant,
+) -> Result<Vec<Value>> {
     let mut report = herdr::call(env, server, "terminal.list", json!({"all":true}), deadline)?;
     serde_json::from_value(report["terminals"].take()).map_err(|_| INVALID_RECORD)
 }
 
-fn name(tool: Tool, id: &str) -> String {
-    format!("aim-{}-{id}", tool.name())
-}
-
-fn owned(e: &Entry, row: &Value) -> bool {
+pub(super) fn owned(e: &Entry, row: &Value) -> bool {
     e.address.as_deref().is_some_and(|a| row["address"] == a)
         && e.terminal
             .as_deref()
@@ -40,12 +40,7 @@ fn resume(env: &Environment, tool: Tool, id: &str, e: &Entry) -> Result<Vec<Stri
         tool.resume_flag().into(),
         target,
     ];
-    if let Some(model) = &e.preferences.model {
-        args.extend(["--model".into(), model.clone()]);
-    }
-    if let Some(effort) = &e.preferences.effort {
-        args.extend(tool.effort_args(effort).ok_or(INVALID_RECORD)?);
-    }
+    e.preferences.append(tool, &mut args)?;
     Ok(args)
 }
 
@@ -77,7 +72,9 @@ fn reconcile(e: &mut Entry, rows: &[Value], boot: &str, now: u64, capture: bool)
             r["state"] == "live" && e.owner.as_ref().is_some_and(|p| r["pid"] == p.identifier)
         })
     {
-        if let Some(name) = row["name"].as_str().filter(|v| evidence::label(v)) {
+        if e.address.is_none()
+            && let Some(name) = row["name"].as_str().filter(|v| evidence::label(v))
+        {
             e.terminal = Some(name.to_owned())
         }
         if let Some(title) = row["title"].as_str().filter(|v| evidence::title(v)) {
@@ -137,25 +134,63 @@ fn untracked(env: &Environment, tool: Tool, id: &str, boot: &str, reg: &Registry
     }))
 }
 
-fn claim(
+pub(super) fn launch(
+    env: &Environment,
+    server: &ProcessIdentity,
+    params: Value,
+    terminal: &str,
+) -> Result<(ProcessIdentity, String)> {
+    let row = herdr::call(
+        env,
+        server,
+        "terminal.run",
+        params.clone(),
+        Instant::now() + Duration::from_secs(2),
+    )?;
+    let address = row["address"]
+        .as_str()
+        .filter(|s| evidence::address(s))
+        .ok_or(INVALID_RECORD)?;
+    let pid = row["pid"]
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+        .ok_or(INVALID_RECORD)?;
+    if row["argv"] != params["argv"]
+        || row["cwd"] != params["cwd"]
+        || row["name"] != terminal
+        || row["labels"]["aim"] != terminal
+        || row["state"] != "live"
+    {
+        return Err(INVALID_RECORD);
+    }
+    Ok((process::identity(pid)?, address.to_owned()))
+}
+pub(super) fn claim(
     env: &Environment,
     reg: &mut Registry,
     id: &str,
     server: &ProcessIdentity,
     rows: &[Value],
     now: u64,
+    explicit: bool,
 ) -> Result<bool> {
     let tool = reg.data.tool;
     let e = &reg.data.records[id];
     let project = evidence::project(env, &e.cwd);
     if matches!(project, Ok(None)) {
+        if explicit {
+            return Ok(false);
+        }
         let entry = reg.data.records.get_mut(id).ok_or(INVALID_RECORD)?;
         entry.delay = (entry.delay * 2).clamp(5, 300);
         entry.next = now + entry.delay;
         reg.save()?;
         return Ok(false);
     }
-    let terminal = e.terminal.clone().unwrap_or_else(|| name(tool, id));
+    let terminal = match &e.terminal {
+        Some(name) => name.clone(),
+        None => control::terminal_name()?,
+    };
     let collision = rows.iter().any(|r| {
         r["state"] == "live"
             && (r["name"] == terminal
@@ -165,14 +200,26 @@ fn claim(
     });
     let current_boot = boot()?;
     if untracked(env, tool, id, &current_boot, reg)? {
+        if explicit {
+            return Err(ManagerError::Rejected(
+                "untracked_agent",
+                "check for an untracked process of this agent before retrying",
+            ));
+        }
         return Ok(false);
     }
     let lease = reg.storage.as_ref().ok_or(WAIT)?;
     if collision
         || !evidence::label(&terminal)
         || !matches!(project,Ok(Some((inode,ref mount))) if inode==e.inode && mount==&e.mount)
-        || !matches!(evidence::verified(env, lease, tool, id, e), Ok(true))
+        || !matches!(
+            evidence::verified(env, lease, tool, id, e, explicit),
+            Ok(true)
+        )
     {
+        if explicit {
+            return Ok(false);
+        }
         reg.data.records.get_mut(id).ok_or(INVALID_RECORD)?.intent = Intent::Review;
         reg.save()?;
         return Ok(false);
@@ -209,37 +256,24 @@ fn claim(
     {
         return Err(INVALID_RECORD);
     }
-    let row = herdr::call(
-        env,
-        server,
-        "terminal.run",
-        params.clone(),
-        Instant::now() + Duration::from_secs(2),
-    )?;
-    let address = row["address"]
-        .as_str()
-        .filter(|s| evidence::address(s))
-        .ok_or(INVALID_RECORD)?;
-    let pid = row["pid"]
-        .as_u64()
-        .and_then(|n| u32::try_from(n).ok())
-        .ok_or(INVALID_RECORD)?;
-    if row["argv"] != params["argv"]
-        || row["cwd"] != params["cwd"]
-        || row["name"] != terminal
-        || row["labels"]["aim"] != terminal
-        || row["state"] != "live"
-    {
-        return Err(INVALID_RECORD);
-    }
+    let (owner, address) = launch(env, server, params, &terminal)?;
     let e = reg.data.records.get_mut(id).ok_or(INVALID_RECORD)?;
-    e.owner = Some(process::identity(pid)?);
-    e.address = Some(address.to_owned());
+    e.owner = Some(owner);
+    e.address = Some(address);
     reg.save()?;
     Ok(true)
 }
 
 pub(crate) fn tick(env: &Environment) -> Result<()> {
+    let mut summary = crate::diagnostics::RecoverySummary::default();
+    let outcome = advance(env, &mut summary);
+    if env.stopping() {
+        return outcome;
+    }
+    let delivery = (|| summary.flush(env, &env.settings()?.diagnostics, timestamp()?))();
+    outcome.and(delivery)
+}
+fn advance(env: &Environment, summary: &mut crate::diagnostics::RecoverySummary) -> Result<()> {
     if env.stopping() {
         return Ok(());
     }
@@ -314,6 +348,13 @@ pub(crate) fn tick(env: &Environment) -> Result<()> {
             || read_journal(&reg.base.join(FILE_NAME), tool)?.as_ref() != Some(&reg.data)
         {
             reg.save()?;
+            for (id, e) in &reg.data.records {
+                match (before.records[id].intent, e.intent) {
+                    (Intent::Claimed, Intent::Active) => summary.resumed += 1,
+                    (prior, Intent::Review) if prior != Intent::Review => summary.review += 1,
+                    _ => {}
+                }
+            }
         }
     }
     let outcome = if blocked { Err(WAIT) } else { Ok(()) };
@@ -341,17 +382,23 @@ pub(crate) fn tick(env: &Environment) -> Result<()> {
             .data
             .records
             .get(&id)
-            .is_some_and(|e| e.intent == Intent::Pending)
-            && claim(
-                env,
-                &mut reg,
-                &id,
-                &server,
-                rows.as_deref().unwrap_or_default(),
-                now,
-            )?
+            .is_none_or(|e| e.intent != Intent::Pending)
         {
+            continue;
+        }
+        if claim(
+            env,
+            &mut reg,
+            &id,
+            &server,
+            rows.as_deref().unwrap_or_default(),
+            now,
+            false,
+        )? {
             break;
+        }
+        if reg.data.records[&id].intent == Intent::Review {
+            summary.review += 1;
         }
     }
     outcome
@@ -465,6 +512,8 @@ mod tests {
             address: None,
             acknowledged: false,
             title: None,
+            alias: None,
+            group: None,
         }
     }
     #[test]

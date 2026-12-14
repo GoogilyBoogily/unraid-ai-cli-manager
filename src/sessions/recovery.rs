@@ -3,6 +3,8 @@ use crate::{domain::ToolSelection, environment, generations::StorageLease, herdr
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt;
 
+mod control;
+pub(crate) use control::request;
 mod evidence;
 mod reconcile;
 pub(crate) use reconcile::{shutdown, tick};
@@ -52,6 +54,10 @@ struct Entry {
     address: Option<String>,
     acknowledged: bool,
     title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    alias: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    group: Option<String>,
 }
 type Records = BTreeMap<String, Entry>;
 #[derive(Serialize, Deserialize, PartialEq, Clone)]
@@ -95,7 +101,7 @@ fn read_journal(file: &Path, tool: Tool) -> Result<Option<Journal>> {
         return Err(INVALID_RECORD);
     }
     let journal: Journal = serde_json::from_reader(handle.take(LIMIT + 1))?;
-    if journal.version != 1
+    if !matches!(journal.version, 1 | 2)
         || journal.tool != tool
         || journal.records.iter().any(|(id, e)| {
             !valid(id, &e.cwd)
@@ -106,6 +112,10 @@ fn read_journal(file: &Path, tool: Tool) -> Result<Option<Journal>> {
                 || !e.preferences.valid(tool)
                 || e.terminal.as_ref().is_some_and(|t| !evidence::label(t))
                 || e.address.as_ref().is_some_and(|t| !evidence::address(t))
+                || [&e.alias, &e.group]
+                    .into_iter()
+                    .flatten()
+                    .any(|t| !evidence::title(t))
                 || e.title.as_ref().is_some_and(|t| !evidence::title(t))
         })
     {
@@ -148,7 +158,7 @@ impl Registry {
             None => None,
         }
         .unwrap_or(Journal {
-            version: 1,
+            version: 2,
             tool,
             records: Records::new(),
         });
@@ -211,9 +221,13 @@ pub(super) fn observe(
     if env.stopping() {
         return Ok(());
     }
+    let mut alias = None;
+    let mut group = None;
     let previous = registry.data.records.get_mut(&s.session_id);
     if let Some(e) = previous {
-        if e.intent == Intent::Dismissed {
+        if e.intent == Intent::Dismissed
+            || (e.intent == Intent::Closed && !matches!(event, Event::SessionStart))
+        {
             return Ok(());
         }
         if conflicting
@@ -251,6 +265,8 @@ pub(super) fn observe(
         } else if e.intent != Intent::Closed || !matches!(event, Event::SessionStart) {
             e.intent = Intent::Review;
         } else {
+            alias = e.alias.take();
+            group = e.group.take();
             registry.data.records.remove(&s.session_id);
         }
         if registry.data.records.contains_key(&s.session_id) {
@@ -293,8 +309,21 @@ pub(super) fn observe(
             address: None,
             acknowledged: false,
             title: None,
+            alias,
+            group,
         },
     );
+    if !conflicting && matches!(event, Event::SessionStart) {
+        control::bind(
+            env,
+            tool,
+            registry
+                .data
+                .records
+                .get_mut(&s.session_id)
+                .ok_or(INVALID_RECORD)?,
+        )?;
+    }
     registry.save()
 }
 
@@ -324,7 +353,14 @@ pub(crate) fn decide(
             entry.since = timestamp()?;
         }
         (Decision::Remap, Some(cwd))
-            if !tool.wrapped() && entry.intent == Intent::Pending && valid(id, &cwd) =>
+            if !tool.wrapped()
+                && entry.intent == Intent::Pending
+                && !(entry.boot == boot()?
+                    && entry
+                        .owner
+                        .as_ref()
+                        .is_some_and(|p| process::alive(p).unwrap_or(true)))
+                && valid(id, &cwd) =>
         {
             let (inode, mount) = evidence::project(env, &cwd)?.ok_or(INVALID_RECORD)?;
             entry.inode = inode;
@@ -344,7 +380,17 @@ pub(super) fn summary(env: &Environment, tool: Tool) -> Result<Value> {
     let mut states = json!({});
     if let Some(j) = data {
         for (id, e) in j.records {
-            states[id] = json!({"intent":e.intent,"project":e.cwd,"name":e.terminal,"title":e.title,"next":e.next})
+            let instance = if e.intent == Intent::Active
+                && e.boot == boot()?
+                && e.owner
+                    .as_ref()
+                    .is_some_and(|p| process::alive(p).unwrap_or(false))
+            {
+                control::instance(&e)
+            } else {
+                None
+            };
+            states[id] = json!({"instance":instance,"alias":e.alias,"group":e.group,"preferences":e.preferences,"attempts":e.attempts,"intent":e.intent,"project":e.cwd,"name":e.terminal,"title":e.title,"next":e.next})
         }
     }
     Ok(json!({"dirty":base.join("dirty.json").exists(),"sessions":states}))

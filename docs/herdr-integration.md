@@ -10,7 +10,7 @@ The OpenCode TUI plugin reports the current route. Recovery checks an unarchived
 
 Core is optional and disabled by default. Keep production activation pending until the lifecycle gates pass. Test on BadDong before DongDaDong. Each host has an independent identity. Desktop, mods and the iPhone client stay off Unraid.
 
-In **Configuration → Herdr Core**, confirm **Install and enable**. The worker checks mounted storage and requires every enabled CLI to accept sessions. The first install downloads the official [Linux x86_64 archive](https://releases.herdr.dev/core/0.1.23/herdr-core-linux-x86_64.tar.gz). The archive and executable must match the SHA256 pins in `src/herdr/package.rs`. Core is never bundled. Subsequent starts use the verified local copy offline.
+In **Herdr → Herdr Core**, confirm **Install and enable**. The worker checks mounted storage and requires every enabled CLI to accept sessions. The first install downloads the official [Linux x86_64 archive](https://releases.herdr.dev/core/0.1.23/herdr-core-linux-x86_64.tar.gz). The archive and executable must match the SHA256 pins in `src/herdr/package.rs`. Core is never bundled. Subsequent starts use the verified local copy offline.
 
 Read `ai-cli-manager status --tool all --json` and inspect `herdr`. The version is the pinned target. Ready means a verified process owns the private socket and storage is available. It does not verify client access, authentication or conversation recovery. The Tailscale flag checks only for a local interface.
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0 — Dashboard and sessions
+
+- Separate agent settings, sessions and Herdr controls. Find Skillshare under Settings.
+- Launch native sessions in Herdr, group or rename records and confirm recovery decisions. Stop only a verified manager-owned terminal.
+- Filter alerts by severity, configure repeat timing and opt into session recovery summaries.
+
 ## 0.7.0 — Skillshare
 
 - Install the optional pinned Skillshare CLI and trust a mounted source separately for each agent.

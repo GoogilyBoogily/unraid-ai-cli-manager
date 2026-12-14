@@ -34,11 +34,11 @@ Icon="terminal"
 </style>
 <div class="aim-pilot"><strong>Pilot</strong> Review update settings for existing installations. Server validation is in progress.</div>
 <nav aria-label="Manager views">
-<?php foreach (['Overview','Configuration','Providers','Skillshare','Storage','Diagnostics'] as $view): ?>
+<?php foreach (['Overview','Agents','Sessions','Herdr','Providers','Storage','Settings','Diagnostics'] as $view): ?>
 <button type="button" data-view="<?=$view?>" aria-pressed="<?=$view === 'Overview' ? 'true' : 'false'?>"><?=$view?></button>
 <?php endforeach; ?>
 </nav>
-<section data-panel="Skillshare" hidden>
+<details data-panel="Settings" hidden><summary>Skillshare</summary>
 <p>Skillshare reads a mounted source and copies skills into selected agents. Keep this folder private. Anyone who can edit it can change instructions for agents running as root. The manager never publishes changes.</p>
 <div class="aim-tools">
 <?php foreach (['claude'=>'Claude Code','codex'=>'Codex','opencode'=>'OpenCode','pi'=>'Pi Coding Agent'] as $agent=>$label): ?>
@@ -64,7 +64,7 @@ Icon="terminal"
 </fieldset>
 <?php endforeach; ?>
 </div>
-</section>
+</details>
 <section id="aim-providers" data-panel="Providers" hidden>
 <p>Use an assigned endpoint with <code>ai-cli-manager launch --tool AGENT</code>. Normal agent commands keep their native accounts. Managed endpoint sessions require manual reconnection.</p>
 <fieldset>
@@ -92,7 +92,7 @@ Icon="terminal"
 <p role="status" id="aim-result"></p>
 </fieldset>
 </section>
-<div data-panel="Configuration" hidden>
+<div data-panel="Settings" hidden>
 <label>Closed session metadata (days) <input type="number" required id="retention-days" min="0" max="365"></label>
 <button type="button" id="save-retention">Save retention</button>
 <p>Zero keeps only open and interrupted sessions. Retention never deletes conversations.</p>
@@ -106,9 +106,13 @@ Icon="terminal"
 <fieldset id="manager-diagnostics" disabled>
 <legend>Unraid notifications</legend>
 <label><input type="checkbox" name="saves"> Save and storage failures</label>
-<label><input type="checkbox" name="updates"> Update failures</label>
+<label><input type="checkbox" name="updates"> Update failures and Skillshare conflicts or trust changes</label>
 <label><input type="checkbox" name="initialization"> Initialization, migration and restore failures</label>
-<label><input type="checkbox" name="recovery"> Recovery notices</label>
+<label><input type="checkbox" name="recovery"> Resolution notices</label>
+<label><input type="checkbox" name="session_summaries"> Session recovery summaries</label>
+<label>Minimum severity <select name="minimum_severity"><option value="normal">All notices</option><option value="warning">Warnings and alerts</option><option value="alert">Alerts only</option></select></label>
+<label>Repeat failures after <input type="number" name="cooldown_minutes" min="0" max="1440" required> minutes</label>
+<p>Zero suppresses repeats until the failure clears or changes. Session summaries combine changes during the same interval.</p>
 <button type="button" id="test-notification">Send test notification</button>
 <p>Each tool keeps the latest 32 job results in RAM. Persistent logs rotate separately in each tool’s storage folder.</p>
 <label><input type="checkbox" name="persistent"> Write persistent logs</label>
@@ -119,11 +123,11 @@ Icon="terminal"
 </details>
 <div role="alert" data-refresh-error></div>
 <div id="manager-message" role="status" aria-live="polite"></div>
-<div class="aim-tools">
+<div class="aim-tools" id="agent-tools">
 <?php foreach (['claude' => 'Claude Code', 'codex' => 'Codex', 'opencode' => 'OpenCode', 'pi' => 'Pi Coding Agent'] as $tool => $title): ?>
 <fieldset data-tool="<?=$tool?>">
 <legend><?=$title?></legend>
-<div data-panel="Configuration" hidden>
+<div data-panel="Agents" hidden>
 <label><input type="checkbox" data-setting="enabled"> Enabled</label>
 <label><input type="checkbox" data-setting="automatic_updates"> Automatic updates (daily at 04:00 server time)</label>
 <label><input type="checkbox" data-setting="upstream_enabled"> Allow vendor downloads after review</label>
@@ -169,13 +173,21 @@ Icon="terminal"
 <dl data-status></dl>
 <p>Authenticate in an Unraid root terminal: <code>ai-cli-manager auth --tool <?=$tool?><?=$tool === 'pi' ? ' --provider &lt;provider&gt;' : ''?></code>. Keep tokens out of this page.</p>
 </details>
-<details data-sessions>
-<summary>Session metadata</summary>
-<p>Open the original directory in your terminal before resuming. Check for a running session first.</p>
+</div>
+<details data-sessions data-panel="Sessions" hidden>
+<summary>Sessions and recovery</summary>
+<p>Use Herdr for terminal input. Launches use the native account as root. Open only trusted projects.</p>
+<label>Project directory <input data-cwd required maxlength="4096" placeholder="/mnt/user/projects/example"></label>
+<?php if ($tool !== 'opencode'): ?>
+<label>Model (optional) <input data-model maxlength="100" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*"></label>
+<?php endif; ?>
+<?php if (in_array($tool, ['claude','codex'], true)): ?>
+<label>Effort <select data-effort><option value="">Default</option><option>low</option><option>medium</option><option>high</option><option><?=$tool === 'claude' ? 'max' : 'xhigh'?></option></select></label>
+<?php endif; ?>
+<button type="button" data-create disabled>Start session</button>
 <button type="button" data-page="0">Refresh sessions</button>
 <div data-rows aria-live="polite"></div>
 </details>
-</div>
 <details open data-panel="Diagnostics" hidden><summary>Recent job results</summary><ol data-events></ol></details>
 <details open data-panel="Storage" hidden>
 <summary>Storage usage and location</summary>
@@ -197,14 +209,14 @@ Icon="terminal"
 </fieldset>
 <?php endforeach; ?>
 </div>
-<details data-panel="Configuration" hidden>
+<details open data-panel="Herdr" hidden>
   <summary>Herdr Core</summary>
   <p data-core-status role="status">Checking Core…</p>
-  <p>Desktop preview. Wait for lifecycle validation before production use. Core starts after enabled agents accept sessions. Eligible interrupted sessions resume automatically. Review uncertain sessions in Overview.</p>
+  <p>Desktop preview. Wait for lifecycle validation before production use. Core starts after enabled agents accept sessions. Eligible interrupted sessions resume automatically. Review uncertain sessions in Sessions.</p>
   <p>Only connect trusted clients. Herdr terminals run as root. Use an existing SSH connection to root@HOST with your server’s LAN or Tailscale address. In Herdr use <code>hc machine add root@HOST</code> without installing another copy.</p>
   <button type="button" data-herdr="enable" disabled>Install and enable</button>
   <button type="button" data-herdr="disable" disabled>Disable</button>
 </details>
-<p data-panel="Configuration" hidden>Disabling a tool pauses scheduled operations and preserves its files and native updater policy. Existing processes may need restarting. Running Codex daemons are never restarted here.</p>
+<p data-panel="Agents" hidden>Disabling a tool pauses scheduled operations and preserves its files and native updater policy. Existing processes may need restarting. Running Codex daemons are never restarted here.</p>
 </div>
 <script src="/plugins/ai-cli-manager/scripts/settings.js?v=@VERSION@"></script>

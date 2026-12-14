@@ -17,6 +17,12 @@ use std::{
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Preferences {
+    #[serde(default)]
+    minimum_severity: Severity,
+    #[serde(default = "default_cooldown")]
+    cooldown_minutes: u16,
+    #[serde(default)]
+    session_summaries: bool,
     saves: bool,
     updates: bool,
     initialization: bool,
@@ -25,9 +31,32 @@ pub(crate) struct Preferences {
     size_kib: u32,
     files: u8,
 }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Severity {
+    #[default]
+    Normal,
+    Warning,
+    Alert,
+}
+impl Severity {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Warning => "warning",
+            Self::Alert => "alert",
+        }
+    }
+}
+fn default_cooldown() -> u16 {
+    60
+}
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            minimum_severity: Severity::Normal,
+            cooldown_minutes: default_cooldown(),
+            session_summaries: false,
             saves: true,
             updates: true,
             initialization: true,
@@ -40,10 +69,13 @@ impl Default for Preferences {
 }
 impl Preferences {
     pub(crate) fn validate(&self) -> Result<()> {
-        if !(16..=4096).contains(&self.size_kib) || !(1..=10).contains(&self.files) {
+        if self.cooldown_minutes > 1440
+            || !(16..=4096).contains(&self.size_kib)
+            || !(1..=10).contains(&self.files)
+        {
             return Err(ManagerError::Rejected(
                 "invalid_settings",
-                "use 16–4096 KiB and 1–10 diagnostic files",
+                "use 0–1440 cooldown minutes, 16–4096 KiB and 1–10 diagnostic files",
             ));
         }
         Ok(())
@@ -244,14 +276,6 @@ fn notify_job(environment: &Environment, record: &JobRecord) -> Result<()> {
     }) {
         return Ok(());
     }
-    let marker = environment.path(format!(
-        "/run/ai-cli-manager/notification-{}-{kind}.json",
-        record.tool.name()
-    ));
-    let previous: Value = read_optional(&marker)?
-        .map(|bytes| serde_json::from_slice(&bytes))
-        .transpose()?
-        .unwrap_or_default();
     let failure = if record.state == JobState::Failed {
         Some(record.error_code.as_deref().unwrap_or("job_failed"))
     } else if record
@@ -263,29 +287,76 @@ fn notify_job(environment: &Environment, record: &JobRecord) -> Result<()> {
     } else {
         None
     };
+    let severity =
+        if record.persistence == AttemptOutcome::Failed || matches!(kind, "save" | "restore") {
+            Severity::Alert
+        } else {
+            Severity::Warning
+        };
+    notification(
+        environment,
+        record.tool,
+        kind,
+        enabled,
+        severity,
+        failure,
+        &preferences,
+    )
+}
+
+pub(crate) fn skillshare(env: &Environment, tool: Tool, error: Option<&str>) -> Result<()> {
+    let prefs = env.settings()?.diagnostics;
+    notification(
+        env,
+        tool,
+        "skillshare",
+        prefs.updates,
+        Severity::Warning,
+        error,
+        &prefs,
+    )
+}
+
+fn notification(
+    environment: &Environment,
+    tool: Tool,
+    kind: &str,
+    enabled: bool,
+    severity: Severity,
+    failure: Option<&str>,
+    preferences: &Preferences,
+) -> Result<()> {
+    let marker = environment.path(format!(
+        "/run/ai-cli-manager/notification-{}-{kind}.json",
+        tool.name()
+    ));
+    let previous: Value = read_optional(&marker)?
+        .map(|bytes| serde_json::from_slice(&bytes))
+        .transpose()?
+        .unwrap_or_default();
     let recovered = failure.is_none();
     if recovered && previous["failure"].is_null() {
         return Ok(());
     }
+    let now = timestamp()?;
+    let severity = if recovered {
+        Severity::Normal
+    } else {
+        severity
+    };
+    let deliver = enabled
+        && severity >= preferences.minimum_severity
+        && (!recovered || (preferences.recovery && previous["delivered"] == true));
     if !recovered
         && previous["failure"] == json!(failure)
-        && (previous["delivered"] == true || !enabled)
+        && previous["delivered"] == true
+        && (preferences.cooldown_minutes == 0
+            || now.saturating_sub(previous["time"].as_u64().unwrap_or_default())
+                < u64::from(preferences.cooldown_minutes) * 60)
     {
         return Ok(());
     }
-    let deliver =
-        enabled && (!recovered || (preferences.recovery && previous["delivered"] == true));
     let result = if deliver {
-        let severity = if recovered {
-            "normal"
-        } else if record.persistence == AttemptOutcome::Failed
-            || kind == "save"
-            || kind == "restore"
-        {
-            "alert"
-        } else {
-            "warning"
-        };
         let subject = if recovered {
             "AI Agent Manager recovered"
         } else {
@@ -293,10 +364,10 @@ fn notify_job(environment: &Environment, record: &JobRecord) -> Result<()> {
         };
         let description = format!(
             "{} {kind}: {}. Open Settings > AI Agent Manager for details.",
-            record.tool.name(),
+            tool.name(),
             failure.unwrap_or("recovered")
         );
-        crate::unraid::notify(environment, subject, &description, severity)
+        crate::unraid::notify(environment, subject, &description, severity.name())
     } else {
         Ok(())
     };
@@ -306,7 +377,65 @@ fn notify_job(environment: &Environment, record: &JobRecord) -> Result<()> {
     }
     write_json(
         &marker,
-        &json!({"failure":failure,"delivered":deliver && result.is_ok(),"delivery_error":result.as_ref().err().map(ManagerError::code)}),
+        &json!({"time":now,"failure":failure,"delivered":deliver && result.is_ok(),"delivery_error":result.as_ref().err().map(ManagerError::code)}),
     )?;
     result
+}
+
+#[derive(Default, Serialize, Deserialize)]
+pub(crate) struct RecoverySummary {
+    pub resumed: u64,
+    pub review: u64,
+    last: u64,
+}
+impl RecoverySummary {
+    pub(crate) fn flush(mut self, env: &Environment, prefs: &Preferences, now: u64) -> Result<()> {
+        let path = env.path("/run/ai-cli-manager/session-summary.json");
+        if !prefs.session_summaries || prefs.minimum_severity == Severity::Alert {
+            if path
+                .try_exists()
+                .context("cannot inspect recovery summary")?
+            {
+                fs::remove_file(path).context("cannot clear recovery summary")?;
+            }
+            return Ok(());
+        }
+        if prefs.minimum_severity == Severity::Warning {
+            self.resumed = 0
+        }
+        let changed = self.review + self.resumed > 0;
+        if let Some(bytes) = read_optional(&path)? {
+            let old: Self = serde_json::from_slice(&bytes)?;
+            self.last = old.last;
+            self.review = self.review.saturating_add(old.review);
+            if prefs.minimum_severity == Severity::Normal {
+                self.resumed = self.resumed.saturating_add(old.resumed);
+            }
+        }
+        if self.review == 0 && self.resumed == 0 {
+            return Ok(());
+        }
+        if now.saturating_sub(self.last) < 60 * u64::from(prefs.cooldown_minutes) {
+            if changed {
+                write_json(&path, &self)?;
+            }
+            return Ok(());
+        }
+        let result = crate::unraid::notify(
+            env,
+            "Agent session recovery",
+            &format!(
+                "{} resumed, {} need review. Check Sessions.",
+                self.resumed, self.review
+            ),
+            if self.review > 0 { "warning" } else { "normal" },
+        );
+        self.last = now;
+        if result.is_ok() {
+            self.resumed = 0;
+            self.review = 0;
+        }
+        write_json(&path, &self)?;
+        result
+    }
 }

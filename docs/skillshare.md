@@ -34,7 +34,7 @@ Instructions use whole-file ownership. Existing files require a decision even wh
 
 ## Enable and review
 
-1. Initialize the target agent. Choose **Install / update CLI** on the Skillshare tab. This installs the shared [0.38.6 Linux x86-64 release](https://github.com/runkids/skillshare/releases/tag/v0.38.6). Both archive and executable must match the SHA-256 digests pinned in the plugin. A later plugin can change the approved version. Use the same button to install its pin.
+1. Initialize the target agent. Choose **Install / update CLI** under **Settings → Skillshare**. This installs the shared [0.38.6 Linux x86-64 release](https://github.com/runkids/skillshare/releases/tag/v0.38.6). Both archive and executable must match the SHA-256 digests pinned in the plugin. A later plugin can change the approved version. Use the same button to install its pin.
 2. Enter the mounted path and identity for each agent. Choose **Review every change** for strict approval or **Manual sync only** to skip automatic checks. **Trust and enable** records the source and requests the first sync.
 3. The monitor checks after agent restore and hourly by default. **Sync now** requests an immediate check. Inspect the listed files in your source before approving. Review IDs bind the CLI version, agent, source settings, proposed content, live files and ownership record. Changed inputs require a new review. Removing managed files requires approval.
 4. Start a new agent session to pick up changes. No running session is restarted.

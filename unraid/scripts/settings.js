@@ -5,7 +5,7 @@
   const interval = document.getElementById('backup-interval');
   const csrf = root.dataset.csrf;
   const diagnostics = root.querySelector('#manager-diagnostics');
-  const options = [...diagnostics.querySelectorAll('input')];
+  const options = [...diagnostics.querySelectorAll('input, select')];
   const retention = root.querySelector('#retention-days');
   let retentionEdited = false;
   let intervalEdited = false;
@@ -145,6 +145,9 @@
         actions.replaceChildren();
         const events = section.querySelector('[data-events]');
         events.replaceChildren();
+        const panel = section.querySelector('[data-sessions]');
+        panel.toggleAttribute('data-unavailable', tool.capabilities?.session_discovery === false);
+        panel.hidden = panel.hasAttribute('data-unavailable') || root.querySelector('[data-view="Sessions"]').getAttribute('aria-pressed') !== 'true';
         if (tool.status_unavailable) {
           section.querySelector('[data-action="restore-version"]').hidden = true;
           field(notices, 'Status unavailable', tool.errors.map(error => error.error).join(' '));
@@ -155,7 +158,8 @@
           section.querySelector('[data-rows]').replaceChildren();
           return;
         }
-        section.querySelector('[data-sessions]').hidden = tool.capabilities?.session_discovery === false;
+        panel.querySelectorAll('input, select').forEach(input => { input.disabled = false; });
+        panel.querySelector('[data-create]').disabled = !tool.settings.initialized || !core?.ready || !tool.accepting_sessions || panel.hasAttribute('aria-busy');
         section.querySelector('[data-page]').disabled = !tool.settings.initialized;
         section.querySelectorAll('[data-destination], [data-choice]').forEach(control => { control.disabled = false; });
         for (const item of tool.events) {
@@ -178,7 +182,7 @@
           input.disabled = busy;
           if (document.activeElement !== input) input.value = tool.settings[input.dataset.reserve];
         });
-        if (tool.upstream_review_required) field(notices, 'Updates paused', 'Review the channel and automatic updates in Configuration, then allow vendor downloads. State saves continue.');
+        if (tool.upstream_review_required) field(notices, 'Updates paused', 'Review the channel and automatic updates in Agents, then allow vendor downloads. State saves continue.');
         if (tool.updates?.failed) field(notices, 'Skipped release', tool.updates.failed + ' · Update Now retries this version if still selected.');
         function versionButton(action, version, label) {
           const button = document.createElement('button');
@@ -290,6 +294,45 @@
     button.addEventListener('click', run);
     parent.append(button);
   }
+  async function changeSession(panel, offset, payload, question) {
+    if (panel.hasAttribute('aria-busy') || (question && !window.confirm(question))) return;
+    panel.setAttribute('aria-busy', 'true');
+    const tool = panel.closest('[data-tool]').dataset.tool;
+    message.textContent = 'Updating session…';
+    try {
+      await request({action: 'session', payload: {tool, ...payload, ...(question ? {confirm: true} : {})}});
+      message.textContent = ['create','resume','retry'].includes(payload.action)
+        ? 'Terminal started. Check Herdr and refresh after the agent reports its session.' : 'Session updated.';
+    } catch (error) { message.textContent = error.message; }
+    finally {
+      panel.removeAttribute('aria-busy');
+      if (panel.open) await sessions(panel, offset);
+      await refresh();
+    }
+  }
+  const launchWarning = 'Launch as root with the native account? Trusted project code and extensions can run on startup.';
+  function sessionControls(card, panel, offset, entry, tool) {
+    const {instance, intent, alias, group, project} = entry.recovery;
+    const id = entry.session_id;
+    const submit = (action, fields, question) => changeSession(panel, offset, {id, action, ...fields}, question);
+    control(card, 'Rename or group', () => {
+      const name = window.prompt('Display name (blank to reset)', alias || '');
+      if (name === null) return;
+      const category = window.prompt('Group (blank to clear)', group || '');
+      if (category !== null) submit('organize', {name: name.trim() || null, group: category.trim() || null});
+    });
+    if (instance) control(card, 'Stop', () => submit('stop', {instance}, 'Stop ' + id + ' in Herdr? Unsaved work may be lost.'));
+    if (['closed','review','pending'].includes(intent) && entry.state !== 'running') {
+      const closed = intent === 'closed';
+      control(card, closed ? 'Resume' : 'Retry', () => submit(closed ? 'resume' : 'retry', {}, launchWarning));
+      if (intent === 'pending' && ['claude','codex'].includes(tool)) control(card, 'Remap', () => {
+        const cwd = window.prompt('New absolute project directory', project);
+        if (cwd) submit('remap', {cwd}, 'Allow automatic recovery as root in ' + cwd + '?');
+      });
+    }
+    if (['pending','review'].includes(intent)) control(card, 'Dismiss', () =>
+      submit('dismiss', {}, 'Exclude this session from recovery? Its transcript will be kept.'));
+  }
   async function sessions(panel, offset) {
     const rows = panel.querySelector('[data-rows]');
     const tool = panel.closest('[data-tool]').dataset.tool;
@@ -301,12 +344,22 @@
       if (!rows.contains(loading)) return;
       rows.replaceChildren();
       if (!report.sessions.length) rows.textContent = 'No tracked sessions on this page.';
+      const group = entry => entry.recovery?.group || '';
+      report.sessions.sort((a, b) => group(a).localeCompare(group(b)));
       for (const entry of report.sessions) {
         const card = document.createElement('article');
         const info = document.createElement('dl');
         field(info, 'Session', entry.session_id);
         field(info, 'Working directory', entry.cwd);
         if (entry.recovery) {
+          const {alias, group, name, preferences, attempts, next} = entry.recovery;
+          if (alias) field(info, 'Display name', alias);
+          if (group) field(info, 'Group', group);
+          if (name) field(info, 'Terminal', name);
+          if (preferences?.model) field(info, 'Model', preferences.model);
+          if (preferences?.effort) field(info, 'Effort', preferences.effort);
+          if (attempts) field(info, 'Retry count', attempts);
+          if (next && entry.recovery.intent === 'pending') field(info, 'Next check', date(next));
           field(info, 'Recovery', entry.recovery.intent);
           if (entry.recovery.project !== entry.cwd) field(info, 'Recovery directory', entry.recovery.project);
           if (entry.recovery.title) field(info, 'Title', entry.recovery.title);
@@ -322,6 +375,7 @@
             } catch { window.prompt('Copy ' + label, value); }
           });
         }
+        if (entry.recovery) sessionControls(card, panel, offset, entry, tool);
         rows.append(card);
       }
       if (offset) control(rows, 'Previous', () => sessions(panel, Math.max(0, offset - 20)));
@@ -329,6 +383,13 @@
     } catch (error) { if (rows.contains(loading)) rows.textContent = error.message; }
   }
   root.querySelectorAll('[data-sessions]').forEach(panel => {
+    panel.querySelector('[data-create]').addEventListener('click', () => {
+      const cwd = panel.querySelector('[data-cwd]');
+      const model = panel.querySelector('[data-model]');
+      if (!cwd.reportValidity() || (model && !model.reportValidity())) return;
+      changeSession(panel, 0, {action: 'create', cwd: cwd.value, model: model?.value || null,
+        effort: panel.querySelector('[data-effort]')?.value || null}, launchWarning);
+    });
     panel.addEventListener('toggle', () => {
       if (panel.open) sessions(panel, 0);
       else panel.querySelector('[data-rows]').replaceChildren();
@@ -479,7 +540,8 @@
     providerField('key').value = '';
     if (tab.dataset.view === 'Providers') providerRequest('list');
     root.querySelectorAll('[data-view]').forEach(other => other.setAttribute('aria-pressed', String(other === tab)));
-    root.querySelectorAll('[data-panel]').forEach(panel => { panel.hidden = panel.dataset.panel !== tab.dataset.view; });
+    root.querySelector('#agent-tools').hidden = ['Settings', 'Herdr', 'Providers'].includes(tab.dataset.view);
+    root.querySelectorAll('[data-panel]').forEach(panel => { panel.hidden = panel.hasAttribute('data-unavailable') || panel.dataset.panel !== tab.dataset.view; });
     root.querySelectorAll('[data-sessions]').forEach(panel => { panel.open = false; });
   }));
   root.addEventListener('click', async event => {
@@ -506,7 +568,7 @@
         message.textContent = 'Test notification sent to Unraid.';
       } else if (button.id === 'save-diagnostics') {
         if (options.some(input => !input.reportValidity())) return;
-        const values = Object.fromEntries(options.map(input => [input.name, input.type === 'checkbox' ? input.checked : input.valueAsNumber]));
+        const values = Object.fromEntries(options.map(input => [input.name, input.type === 'checkbox' ? input.checked : input.type === 'number' ? input.valueAsNumber : input.value]));
         await request({action: 'settings', diagnostics: values});
         dirty = false;
         message.textContent = 'Notification and log settings saved.';

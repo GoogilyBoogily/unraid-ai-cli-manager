@@ -1,6 +1,6 @@
 # AI Agent Manager roadmap
 
-The [0.1.5 pilot](server-validation.md) is the starting point. Milestone 1 passed desktop and CI checks. A read-only server comparison matched the installed pilot. Live upgrade verification remains open. Milestones 2 through 4 passed [desktop verification](desktop-validation.md). Production Core activation remains gated. Milestone 5 has [desktop adapter coverage](desktop-validation.md). Milestone 6 has [desktop credential and provider coverage](desktop-validation.md). Milestone 7 has [desktop Skillshare coverage](desktop-validation.md). Milestones 8 and 9 are pending. This roadmap supersedes earlier planning choices where they differ. The README and validation records describe what actually shipped.
+The [0.1.5 pilot](server-validation.md) is the starting point. Milestone 1 passed desktop and CI checks. A read-only server comparison matched the installed pilot. Live upgrade verification remains open. Milestones 2 through 4 passed [desktop verification](desktop-validation.md). Production Core activation remains gated. Milestone 5 has [desktop adapter coverage](desktop-validation.md). Milestone 6 has [desktop credential and provider coverage](desktop-validation.md). Milestone 7 has [desktop Skillshare coverage](desktop-validation.md). Milestone 8 has [desktop dashboard and session coverage](desktop-validation.md). Milestone 9 is pending. This roadmap supersedes earlier planning choices where they differ. The README and validation records describe what actually shipped.
 
 ## Release process for every milestone
 

@@ -429,3 +429,34 @@ fn skillshare_requires_authenticated_confirmed_requests_and_fixed_arguments() {
     body["payload"]["action"] = "automatic".into();
     assert_eq!(validate(body, true, "POST", "expected")["rejected"], true);
 }
+
+#[test]
+fn session_actions_require_authenticated_post_and_keep_input_off_argv() {
+    let payload = json!({"action":"create","tool":"claude","confirm":true,"cwd":"/project space/$(touch private)"});
+    let request = json!({"action":"session","payload":payload,"csrf_token":"token"});
+    let command = validate(request.clone(), true, "POST", "token");
+    assert_eq!(command["arguments"], json!(["session"]));
+    assert_eq!(
+        serde_json::from_str::<Value>(command["stdin"].as_str().unwrap()).unwrap(),
+        payload
+    );
+    for (auth, method, token) in [
+        (false, "POST", "token"),
+        (true, "GET", "token"),
+        (true, "POST", "wrong"),
+    ] {
+        assert_eq!(
+            validate(request.clone(), auth, method, token)["rejected"],
+            true
+        );
+    }
+    for (key, value) in [
+        ("action", json!("exec")),
+        ("confirm", json!(false)),
+        ("tool", json!("all")),
+    ] {
+        let mut bad = request.clone();
+        bad["payload"][key] = value;
+        assert_eq!(validate(bad, true, "POST", "token")["rejected"], true);
+    }
+}

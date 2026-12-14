@@ -19,7 +19,7 @@ function ai_manager_request(array $request, bool $authenticated, string $method,
         'backup' => ['tool'], 'restore' => ['tool'], 'update' => ['tool'],
         'herdr' => ['choice', 'confirm'],
         'test-notification' => [], 'providers' => ['payload'], 'skillshare' => ['payload'],
-        'sessions' => ['tool', 'offset'],
+        'session' => ['payload'], 'sessions' => ['tool', 'offset'],
         'settings' => ['closed_session_days', 'diagnostics', 'storage_reserve_mib', 'ram_reserve_mib', 'ram_reserve_percent', 'upstream_enabled', 'release_policy', 'defer_while_active', 'allow_root_recovery', 'encrypt_credentials', 'save_profile', 'inherit_profile', 'tool', 'enabled', 'automatic_updates', 'backup_interval_minutes'],
     ];
     if (!is_string($action) || !isset($fields[$action]) ||
@@ -34,6 +34,15 @@ function ai_manager_request(array $request, bool $authenticated, string $method,
         if (array_key_exists($field, $request) && !is_bool($request[$field])) {
             throw new InvalidArgumentException('Expected a boolean');
         }
+    }
+    if ($action === 'session') {
+        $payload = $request['payload'] ?? null;
+        if (!is_array($payload) || !in_array($payload['tool'] ?? null, ['claude','codex','opencode','pi'], true) ||
+            !in_array($payload['action'] ?? null, ['create','organize','resume','retry','stop','remap','dismiss'], true) ||
+            ($payload['action'] !== 'organize' && ($payload['confirm'] ?? null) !== true)) {
+            throw new InvalidArgumentException('Confirm a supported session operation');
+        }
+        return ['arguments' => ['session'], 'stdin' => json_encode($payload, JSON_THROW_ON_ERROR)];
     }
     if ($action === 'skillshare') {
         $payload = $request['payload'] ?? null;
@@ -80,7 +89,10 @@ function ai_manager_request(array $request, bool $authenticated, string $method,
         }
         if (array_key_exists('diagnostics', $settings)) {
             $options = $settings['diagnostics'];
-            if ($tool !== null || !is_array($options) || count($options) !== 7 ||
+            if ($tool !== null || !is_array($options) || array_diff(array_keys($options), ['saves','updates','initialization','recovery','persistent','size_kib','files','minimum_severity','session_summaries','cooldown_minutes']) ||
+                (array_key_exists('minimum_severity', $options) && !in_array($options['minimum_severity'], ['normal','warning','alert'], true)) ||
+                (array_key_exists('session_summaries', $options) && !is_bool($options['session_summaries'])) ||
+                (array_key_exists('cooldown_minutes', $options) && (!is_int($options['cooldown_minutes']) || $options['cooldown_minutes'] < 0 || $options['cooldown_minutes'] > 1440)) ||
                 !is_int($options['size_kib'] ?? null) || $options['size_kib'] < 16 || $options['size_kib'] > 4096 ||
                 !is_int($options['files'] ?? null) || $options['files'] < 1 || $options['files'] > 10) {
                 throw new InvalidArgumentException('Invalid diagnostic settings');

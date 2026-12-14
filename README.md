@@ -6,9 +6,17 @@ One Unraid plugin for root's host-native Claude Code, Codex, OpenCode and Pi Cod
 
 **Pilot build. Server validation is in progress.** Installation and adoption have been exercised on one Unraid 7.4.1 host. The package targets x86_64 Unraid 7.3.4 through major version 7. Unraid 8 and prerelease OS versions are excluded. Compatibility bounds aren't a claim that every accepted version has been tested.
 
+## Dashboard in 0.8.0
+
+Open **Settings → AI Agent Manager**. Use **Agents** for per-tool policy, **Herdr** for Core, **Settings** for global timing, retention and Skillshare, and **Diagnostics** for alerts and job results.
+
+In **Sessions**, expand an agent and enter an absolute, existing project directory without symlinks. Start runs the managed launcher as root with native credentials. Check project trust and billing first. Use Herdr for interaction. A new terminal appears in the session list after the agent reports its ID. Until then, check Herdr before starting another.
+
+Rename and group change private manager metadata. Groups sort within each page. Stop requires confirmation and a matching managed terminal, process and boot. It can lose unsaved work. Resume a closed session or retry a pending or uncertain session only after checking Herdr for existing work. Both require a matching saved and live transcript. Retry never sends the previous task. Recovery journal v2 reads v1 records. Older builds cannot read v2 journals or the new diagnostic settings. Preserve the prior settings and journals before upgrading. A downgrade requires restoring those matching copies with the manager stopped. Review any sessions started since the upgrade manually.
+
 ## Skillshare in 0.7.0
 
-[Skillshare](docs/skillshare.md) is optional and starts disabled. Install the shared CLI from **Settings → AI Agent Manager → Skillshare**, then approve a mounted source separately for each initialized agent. Use **Review every change** to require approval before applying new content. Local edits always require a decision.
+[Skillshare](docs/skillshare.md) is optional and starts disabled. Install the shared CLI from **Settings → AI Agent Manager → Settings → Skillshare**, then approve a mounted source separately for each initialized agent. Use **Review every change** to require approval before applying new content. Local edits always require a decision.
 
 ## Providers and authentication in 0.6.0
 
@@ -30,7 +38,7 @@ The per-agent checkbox protects new saves of the native credential file, includi
 
 **0.4.0 adds [automatic recovery through optional Herdr Core](docs/herdr-integration.md).** Core remains disabled by default. Keep it disabled on production pending lifecycle validation. Enabling Core also enables automatic recovery of eligible interrupted sessions.
 
-**0.2.0 changes how releases are selected.** Existing installations keep monitoring and saving state. For each tool, open Configuration, review the channel and automatic update setting, then enable **Allow vendor downloads after review**. Replace the legacy highest verified policy with a supported channel or a pin. Fresh installations default to stable releases with automatic updates enabled.
+**0.2.0 changes how releases are selected.** Existing installations keep monitoring and saving state. For each tool, open Agents, review the channel and automatic update setting, then enable **Allow vendor downloads after review**. Replace the legacy highest verified policy with a supported channel or a pin. Fresh installations default to stable releases with automatic updates enabled.
 
 ## Adapter capabilities
 
@@ -180,13 +188,13 @@ Use `ai-cli-manager status --tool all --json` before launching an external consu
 - `conversation_recovery: state_ready` means live state and a committed recovery point are available. A fallback reports `previous_generation`. Neither proves a specific session can resume.
 - `accepting_sessions` is a conservative local preflight. It also requires local credentials, current policy, idle workers, no stop in progress, no reported errors and no pending restart. Check `restart_reasons` for policy, CLI and daemon changes. Recheck before launch. Monitor errors appear separately because periodic saves continue. Status reserves no resources.
 
-Settings → AI Agent Manager → Notifications and diagnostic logs controls native Unraid alerts. Failures are enabled by default. Repeated delivered failures are suppressed per tool and operation. Recovery notices are opt-in. Use the test button to check routing.
+Settings → AI Agent Manager → Diagnostics → Notifications and diagnostic logs controls native Unraid alerts. Failures are enabled by default. Identical failures repeat after 60 minutes per tool and operation by default. Zero suppresses repeats until the failure clears or changes. Resolution notices and session recovery summaries are opt-in. Warnings exclude routine resolutions and successful resumes. Alerts exclude warnings too. Use the test button to check routing.
 
 The dashboard shows the latest 32 job events per tool in RAM. Optional persistent worker logs rotate in the private tool storage root as `ai-cli-manager-events-0.jsonl` (newest) through the configured file count. Defaults are three files of 256 KiB each. Reducing limits expires excess files on the next write. Disabling logging leaves existing files in place. Supervisor events, including queued cancellations and worker timeouts, stay in RAM. Only the worker writes persistent logs while its supervisor holds the tool lock. This keeps cancelled jobs from opening storage during shutdown. Log entries contain time, tool, operation category, outcome and error codes. Never attach CLI homes or credentials to a report.
 
 ### Session metadata
 
-In Overview, expand **Session metadata** or run `ai-cli-manager sessions --tool claude --offset 0 --json`. Use `codex` for Codex. Each request lists up to 20 sessions, newest observation first. Treat IDs and working directories as private. The normal status response and job diagnostics omit them.
+In Sessions, expand **Sessions and recovery** or run `ai-cli-manager sessions --tool claude --offset 0 --json`. Use `codex` for Codex. Each request lists up to 20 sessions, newest observation first. Treat IDs and working directories as private. The normal status response and job diagnostics omit them.
 
 A hook records the session ID, first observed directory, activity time and state in a private RAM index. A boot ID and process identity help distinguish running sessions from interrupted ones. Each agent’s regular save includes the index. **Save State** saves the entire agent. Changes since the last successful save can be lost on power failure.
 
@@ -200,11 +208,11 @@ A hook records the session ID, first observed directory, activity time and state
 
 With Core enabled, the manager can reopen an interrupted conversation at an idle prompt. It sends no task input. An interrupted index entry alone cannot trigger recovery. Check for an existing session and open the original directory before using the copied command. An unavailable directory leaves the record intact. Missing hooks, untrusted hooks and sessions started before adoption can leave gaps. Review Codex trust after the new SessionStart hook is installed.
 
-Configuration keeps closed and ended metadata for 30 days by default. Set 0 for open records only or choose up to 365 days. The list filters expired entries immediately. Hooks and state saves prune them. Previous immutable recovery points retain their original data until rotation. Hook input above 64 KiB and indexes above 8 MiB trigger a warning. A malformed index is excluded from the next save. The next valid hook moves a malformed regular index to a private directory under `/root/.ai-cli-manager/session-recovery` and starts a new index. Review the RAM copy before reboot. Interrupted records stay available regardless of retention. If the index fills, the manager reports a warning and preserves existing records.
+Settings keeps closed and ended metadata for 30 days by default. Set 0 for open records only or choose up to 365 days. The list filters expired entries immediately. Hooks and state saves prune them. Previous immutable recovery points retain their original data until rotation. Hook input above 64 KiB and indexes above 8 MiB trigger a warning. A malformed index is excluded from the next save. The next valid hook moves a malformed regular index to a private directory under `/root/.ai-cli-manager/session-recovery` and starts a new index. Review the RAM copy before reboot. Interrupted records stay available regardless of retention. If the index fills, the manager reports a warning and preserves existing records.
 
 ### Recovery decisions
 
-Check **Session metadata** for recovery intent. The private per-agent journal records eligible interactive sessions even when Core is disabled. Dismiss a recovery without deleting the conversation, or remap a pending project after checking the new location.
+Check **Sessions** for recovery intent. The private per-agent journal records eligible interactive sessions even when Core is disabled. Dismiss a recovery without deleting the conversation, or remap a pending project after checking the new location.
 
 ```sh
 ai-cli-manager recovery dismiss --tool claude --session-id "$id" --confirm

@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+lab=$(mktemp -d)
+trap 'rm -rf -- "$lab"' EXIT
 cargo build --locked --features test-support
+# Cargo can replace the bind mount source while a worker resolves /proc/self/exe.
+cp "${CARGO_TARGET_DIR:-target}/debug/ai-cli-manager" "$lab/manager"
 timeout 90 bwrap --unshare-all --uid 0 --gid 0 --die-with-parent --new-session \
   --clearenv --setenv HOME /root --setenv PATH /usr/bin:/bin \
   --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
   --symlink usr/bin /bin --dev /dev --proc /proc --tmpfs /tmp --dir /root --chdir /root \
   --ro-bind "${SKILLSHARE_ARCHIVE:?official release tarball}" /release.tgz \
-  --ro-bind "${CARGO_TARGET_DIR:-target}/debug/ai-cli-manager" /manager \
+  --ro-bind "$lab/manager" /manager \
   --ro-bind /etc/passwd /etc/passwd --ro-bind /etc/group /etc/group /bin/bash -seu <<'LAB'
 umask 077
 r=/tmp/fixture
