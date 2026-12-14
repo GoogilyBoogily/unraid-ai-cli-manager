@@ -5,6 +5,7 @@ mod diagnostics;
 mod domain;
 mod environment;
 mod generations;
+mod herdr;
 mod hooks;
 mod jobs;
 mod migration;
@@ -86,6 +87,16 @@ enum Action {
 
 #[derive(Subcommand)]
 enum InternalAction {
+    Herdr {
+        #[arg(value_enum)]
+        action: herdr::Action,
+        #[arg(long, required = true)]
+        confirm: bool,
+    },
+    HerdrWorker {
+        #[arg(value_enum)]
+        action: herdr::Action,
+    },
     Monitor,
     Watchdog,
     Rollback {
@@ -213,6 +224,15 @@ fn run(arguments: Arguments) -> Result<Value> {
         Action::Sessions { tool, offset, .. } => sessions::list(&environment, tool, offset),
         Action::Status { tool, .. } => operations::status(&environment, tool),
         Action::Internal { action } => match action {
+            InternalAction::Herdr {
+                action,
+                confirm: true,
+            } => herdr::enqueue(&environment, action),
+            InternalAction::Herdr { .. } => Err(ManagerError::Rejected(
+                "confirmation_required",
+                "confirm Core action",
+            )),
+            InternalAction::HerdrWorker { action } => herdr::worker(&environment, action),
             InternalAction::Signal { tool } => monitor::signal(&environment, tool),
             InternalAction::Monitor => monitor::run(&environment),
             InternalAction::Watchdog => monitor::watchdog(&environment),
@@ -382,6 +402,18 @@ fn run(arguments: Arguments) -> Result<Value> {
 }
 
 fn main() {
+    if std::env::args_os()
+        .next()
+        .is_some_and(|arg| std::path::Path::new(&arg).ends_with("herdr-core"))
+    {
+        if Environment::from_process()
+            .and_then(|env| herdr::connect(&env))
+            .is_err()
+        {
+            std::process::exit(1)
+        }
+        return;
+    }
     let arguments = Arguments::parse();
     rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
     match run(arguments) {

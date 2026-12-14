@@ -84,9 +84,9 @@ fn verify_signature(manifest: &[u8], signature: &[u8], key: &str) -> Result<()> 
         .map_err(|_| INTEGRITY)
 }
 
-struct Download<'a> {
-    env: &'a Environment,
-    deadline: Instant,
+pub(crate) struct Download<'a> {
+    pub(crate) env: &'a Environment,
+    pub(crate) deadline: Instant,
 }
 
 impl Download<'_> {
@@ -114,7 +114,20 @@ impl Download<'_> {
         .map(OsString::from)
         .chain([path.as_os_str().to_owned(), url.into()])
         .collect();
-        process::run_checked(self.env, "curl", &args, self.deadline)?;
+        let result = process::run_path(
+            self.env,
+            &self.env.program("curl")?,
+            &args,
+            self.deadline,
+            Some(&self.env.path("/run/ai-cli-manager/stopping")),
+            None,
+        )?;
+        if !result.success {
+            return Err(ManagerError::Rejected(
+                "command_failed",
+                "vendor download failed",
+            ));
+        }
         let meta = path.symlink_metadata().context("vendor download missing")?;
         if !meta.is_file() || meta.len() == 0 || meta.len() > limit {
             return Err(INTEGRITY);
@@ -127,11 +140,11 @@ impl Download<'_> {
         self.fetch(url, file.path(), 1024 * 1024)?;
         fs::read(file.path()).context("cannot read vendor metadata")
     }
-    fn checked(&self, url: &str, path: &Path, expected: &str, limit: u64) -> Result<()> {
+    pub(crate) fn checked(&self, url: &str, path: &Path, expected: &str, limit: u64) -> Result<()> {
         self.fetch(url, path, limit)?;
         self.check_digest(path, expected)
     }
-    fn check_digest(&self, path: &Path, expected: &str) -> Result<()> {
+    pub(crate) fn check_digest(&self, path: &Path, expected: &str) -> Result<()> {
         let output = process::run_checked(
             self.env,
             "sha256sum",

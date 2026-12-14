@@ -144,6 +144,9 @@ impl Environment {
 
     pub(crate) fn storage_available(&self) -> Result<bool> {
         let settings = self.settings()?;
+        if settings.herdr_enabled && crate::storage::available(self, crate::herdr::STORE)? {
+            return Ok(true);
+        }
         for tool in crate::domain::Tool::ALL {
             if crate::storage::available(self, settings.storage_path(tool))? {
                 return Ok(true);

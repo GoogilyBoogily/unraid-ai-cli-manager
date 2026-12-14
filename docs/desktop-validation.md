@@ -1,5 +1,13 @@
 # Desktop validation
 
+## 0.3.0 desktop verification on 2026-12-13
+
+The Linux x86_64 bubblewrap fixture ran the pinned Herdr Core 0.1.23 binary as isolated UID 0 with no network. The confirmed background request installed the local archive. The connector returned the same PID after a repeated start. A disposable terminal blocked disable. The fixture stopped Core within an eight-second budget, discarded RAM and removed download access. Offline startup restored the same Core identity. Disabling idle Core removed the connector.
+
+The tests cover unmounted storage, unready agents, a foreign launcher, corrupt downloads, snapshot contents, private state and confirmed PHP requests. No remote SSH client, real conversation, production upgrade, array event or reboot was exercised. Keep Core disabled on production. A crashed Core with a stale process record requires review.
+
+Milestone 2 passed [CI](https://github.com/GoogilyBoogily/unraid-ai-cli-manager/actions/runs/49167412813) at `1a9328278ca6b25a849faa479efabe7c90bdcb20`. The archive SHA256 was `327bde92574a5d3ea586d7daab8f597f9dcecae53e86f99313d4dacab7855f4e` and the manifest SHA256 was `b6c51a17e0bc69cae0f43a24a4fe79fd5f15d865c0f77ac173c26f5a0b69537a`.
+
 ## 0.2.0 desktop verification on 2026-12-13
 
 On x86_64 Linux with Rust 1.96.0, `packaging/verify.sh` passed 156 test executions across both feature configurations and package verification. The static musl build passed. Local archive SHA256 was `b8ff37a6941f184ebd783d6bdd55e7d6a9348178464a5ed9a58361028fad7837`. Local manifest SHA256 was `c269321e4d1b67f73f6d5ea3595cd8c01533ae3fc429d71ee3121795ac80fa7e`. Use the CI artifact and its own checksums for deployment.

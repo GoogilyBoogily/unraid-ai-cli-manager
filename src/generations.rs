@@ -32,7 +32,12 @@ impl StorageLease {
             false,
         )
     }
-    fn open(environment: &Environment, path: &str, create: bool, exclusive: bool) -> Result<Self> {
+    pub(crate) fn open(
+        environment: &Environment,
+        path: &str,
+        create: bool,
+        exclusive: bool,
+    ) -> Result<Self> {
         let parent = crate::storage::parent(environment, path)?;
         let tool_root = crate::storage::anchor(&parent)
             .join(Path::new(path).file_name().expect("validated storage path"));
@@ -82,7 +87,7 @@ impl StorageLease {
     pub(crate) fn root(&self) -> PathBuf {
         self.anchor.clone()
     }
-    fn available_bytes(&self) -> Result<u64> {
+    pub(crate) fn available_bytes(&self) -> Result<u64> {
         available_bytes(&self.directory)
     }
 }

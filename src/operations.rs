@@ -12,7 +12,7 @@ use serde_json::json;
 use std::{ffi::OsString, path::Path, time::Instant};
 
 mod daemon;
-mod upstream;
+pub(crate) mod upstream;
 struct Target {
     version: String,
 }

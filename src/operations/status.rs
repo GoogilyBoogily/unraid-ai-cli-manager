@@ -48,7 +48,7 @@ pub(crate) fn status(
         reports.insert(tool.name().to_owned(), report);
     }
     Ok(
-        json!({"schema_version":1,"closed_session_days":settings.closed_session_days,"monitor_running":monitor_running,"save_profile":settings.save_profile,
+        json!({"schema_version":1,"herdr":crate::herdr::status(environment,settings.herdr_enabled),"closed_session_days":settings.closed_session_days,"monitor_running":monitor_running,"save_profile":settings.save_profile,
         "diagnostics":settings.diagnostics,"backup_interval_minutes":settings.backup_interval_minutes,"tools":reports}),
     )
 }

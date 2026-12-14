@@ -89,6 +89,9 @@ pub(crate) fn wait_stopped(environment: &Environment, deadline: Instant) -> Resu
 pub(crate) fn watchdog(environment: &Environment) -> Result<Value> {
     let result = ensure_running(environment);
     let mut retries = json!({});
+    if let Err(error) = crate::herdr::watchdog(environment) {
+        retries["herdr"] = json!(error.code());
+    }
     if !stopped(environment) {
         for tool in Tool::ALL {
             if let Err(error) = crate::operations::retry_deferred(environment, tool) {
@@ -471,6 +474,9 @@ pub(crate) fn run(environment: &Environment) -> Result<Value> {
         crate::process::reap()?;
         if Instant::now() >= refresh {
             settings = environment.settings()?;
+            if settings.herdr_enabled {
+                let _ = crate::herdr::watchdog(environment);
+            }
             refresh = Instant::now() + Duration::from_secs(2);
         }
         let now = Instant::now();

@@ -6,6 +6,8 @@ One Unraid plugin for root's host-native Claude Code and Codex installations. Th
 
 **Pilot build. Server validation is in progress.** Installation and adoption have been exercised on one Unraid 7.4.1 host. The package targets x86_64 Unraid 7.3.4 through major version 7. Unraid 8 and prerelease OS versions are excluded. Compatibility bounds aren't a claim that every accepted version has been tested.
 
+**0.3.0 adds [optional Herdr Core](docs/herdr-integration.md).** Leave it disabled on production pending lifecycle validation. Session recovery is still planned.
+
 **0.2.0 changes how releases are selected.** Existing installations keep monitoring and saving state. For each tool, open Configuration, review the channel and automatic update setting, then enable **Allow vendor downloads after review**. Replace the legacy highest verified policy with a supported channel or a pin. Fresh installations default to stable releases with automatic updates enabled.
 
 ## Adapter capabilities
@@ -83,7 +85,7 @@ If PHP isn't on PATH, set `AI_CLI_MANAGER_PHP` to its CLI executable. For a relo
 
 Fixtures use private temporary roots beneath `/tmp` and synthetic tool packages. `test-support` is required for fixture-root/program overrides. The production build rejects `AI_CLI_MANAGER_TEST_ROOT`, and the package builder checks that guard. Tests don't read or copy production CLI homes. Never package a test-support executable.
 
-`packaging/build.sh` produces `dist/ai-cli-manager-0.2.0-x86_64-1.txz`, `dist/ai-cli-manager.plg`, and `dist/SHA256SUMS`. It checks static ELF linkage, normalizes archive metadata, and embeds the package SHA256 in the manifest. Both the manifest and archive are listed in `SHA256SUMS`. CI and the draft release run the same verification script. It doesn't bundle vendor CLIs or replace system libraries. Codex downloads also need GNU tar and gzip. Runtime requirements are rsync, curl, sha256sum, mountpoint, bash/sh, logger, and Unraid's notify/update_cron helpers. JSON/TOML parsing, SQLite, locks, and time limits are handled by Rust and privately linked SQLite.
+`packaging/build.sh` produces `dist/ai-cli-manager-0.3.0-x86_64-1.txz`, `dist/ai-cli-manager.plg`, and `dist/SHA256SUMS`. It checks static ELF linkage, normalizes archive metadata, and embeds the package SHA256 in the manifest. Both the manifest and archive are listed in `SHA256SUMS`. CI and the draft release run the same verification script. It doesn't bundle vendor CLIs or replace system libraries. Codex downloads also need GNU tar and gzip. Runtime requirements are rsync, curl, sha256sum, mountpoint, bash/sh, logger, and Unraid's notify/update_cron helpers. JSON/TOML parsing, SQLite, locks, and time limits are handled by Rust and privately linked SQLite.
 
 Actual desktop results and review corrections are recorded in [desktop validation](docs/desktop-validation.md). Release packages retain dependency license/notice texts under `/usr/share/doc/ai-cli-manager/licenses`.
 

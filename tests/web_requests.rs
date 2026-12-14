@@ -338,3 +338,22 @@ fn update_actions_require_explicit_confirmation_and_bounded_settings() {
         );
     }
 }
+
+#[test]
+fn core_only_accepts_confirmed_enable_and_disable() {
+    for choice in ["enable", "disable", "start", "restart", "enable;true"] {
+        for confirm in [json!(true), json!("true"), json!(false)] {
+            let request =
+                json!({"csrf_token":"token","action":"herdr","choice":choice,"confirm":confirm});
+            let result = validate(request, true, "POST", "token");
+            if matches!(choice, "enable" | "disable") && confirm == true {
+                assert_eq!(
+                    result["arguments"],
+                    json!(["__internal", "herdr", choice, "--confirm"])
+                );
+            } else {
+                assert_eq!(result["rejected"], true);
+            }
+        }
+    }
+}

@@ -281,6 +281,8 @@ impl Default for ToolSettings {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Settings {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) herdr_enabled: bool,
     #[serde(default = "default_retention")]
     pub(crate) closed_session_days: u16,
     #[serde(default)]
@@ -297,6 +299,7 @@ fn default_retention() -> u16 {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            herdr_enabled: false,
             closed_session_days: default_retention(),
             diagnostics: Default::default(),
             save_profile: SaveProfile::default(),
@@ -335,6 +338,9 @@ impl Settings {
         }
         for tool in Tool::ALL {
             crate::storage::validate_path(self.storage_path(tool))?;
+            if self.herdr_enabled {
+                crate::storage::check_overlap(self.storage_path(tool), crate::herdr::STORE)?;
+            }
             let selected = self.tool(tool);
             if selected.ram_reserve_percent > 100 {
                 return Err(ManagerError::Rejected(

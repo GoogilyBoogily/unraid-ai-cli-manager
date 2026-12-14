@@ -30,6 +30,11 @@ pub(crate) fn reconcile_cron(environment: &Environment) -> Result<()> {
     let _cron = cron_lock(environment, Instant::now() + Duration::from_secs(6))?;
     let settings = environment.settings()?;
     let mut cron = String::from("# ai-cli-manager: generated from manager settings\n");
+    if settings.herdr_enabled {
+        cron.push_str(
+            "* * * * * /usr/local/sbin/ai-cli-manager __internal watchdog >/dev/null 2>&1\n",
+        );
+    }
     for tool in Tool::ALL {
         let selected = settings.tool(tool);
         if !selected.initialized
@@ -267,6 +272,12 @@ pub(crate) fn shutdown(
             b"maintenance",
         )?;
     }
+    if reason != StopReason::Array
+        && let Err(error) = crate::herdr::require_idle(environment)
+    {
+        resume_locked(environment)?;
+        return Err(error);
+    }
     let mut state = Drain::default();
     let result = drain(
         &mut state,
@@ -332,6 +343,11 @@ fn drain(
         }
     }
     drain.cancel(environment);
+    if let Err(error) = crate::herdr::shutdown(environment, started + budget / 3) {
+        drain
+            .errors
+            .push(json!({"herdr":crate::domain::SafeFailure::from(&error)}));
+    }
     if let Err(error) = crate::monitor::wait_stopped(environment, admission_deadline) {
         drain
             .errors

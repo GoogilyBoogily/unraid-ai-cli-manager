@@ -165,6 +165,7 @@ pub(crate) fn relocate(
 ) -> Result<OperationOutcome> {
     let _move_lock = jobs::lock_file(&environment.path("/run/ai-cli-manager/storage.lock"))?;
     let settings = environment.settings()?;
+    storage::check_overlap(destination, crate::herdr::STORE)?;
     for agent in Tool::ALL {
         storage::check_overlap(destination, settings.storage_path(agent))?;
     }

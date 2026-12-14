@@ -17,6 +17,7 @@ function ai_manager_request(array $request, bool $authenticated, string $method,
         'status' => ['tool'], 'job' => ['identifier'],
         'initialize' => ['tool', 'host_execution_opt_in'],
         'backup' => ['tool'], 'restore' => ['tool'], 'update' => ['tool'],
+        'herdr' => ['choice', 'confirm'],
         'test-notification' => [],
         'sessions' => ['tool', 'offset'],
         'settings' => ['closed_session_days', 'diagnostics', 'storage_reserve_mib', 'ram_reserve_mib', 'ram_reserve_percent', 'upstream_enabled', 'release_policy', 'defer_while_active', 'save_profile', 'inherit_profile', 'tool', 'enabled', 'automatic_updates', 'backup_interval_minutes'],
@@ -33,6 +34,12 @@ function ai_manager_request(array $request, bool $authenticated, string $method,
         if (array_key_exists($field, $request) && !is_bool($request[$field])) {
             throw new InvalidArgumentException('Expected a boolean');
         }
+    }
+    if ($action === 'herdr') {
+        if (($request['confirm'] ?? null) !== true || !in_array($request['choice'] ?? null, ['enable', 'disable'], true)) {
+            throw new InvalidArgumentException('Confirm a supported Herdr operation');
+        }
+        return ['arguments' => ['__internal', 'herdr', $request['choice'], '--confirm'], 'stdin' => ''];
     }
     if ($action === 'test-notification') {
         return ['arguments' => ['__internal', 'test-notification'], 'stdin' => ''];

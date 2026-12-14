@@ -113,6 +113,16 @@
     try {
       const status = await request({action: 'status', tool: 'all'});
       if (submitting) return;
+      const core = status.herdr;
+      if (core) {
+        const state = core.busy ? 'Working' : core.ready ? 'Ready' : core.enabled ? 'Waiting' : 'Disabled';
+        root.querySelector('[data-core-status]').textContent =
+          `Core ${core.version} · ${state} · Tailscale interface ${core.tailscale_interface ? 'detected' : 'not detected'}` +
+          (core.error ? ` · ${core.error}` : '');
+        root.querySelectorAll('[data-herdr]').forEach(button => {
+          button.disabled = core.busy || (button.dataset.herdr === 'disable' ? !core.enabled : core.ready);
+        });
+      }
       if (!retentionEdited) retention.value = status.closed_session_days;
       if (!dirty) {
         for (const input of options) {
@@ -320,12 +330,20 @@
     root.querySelectorAll('[data-sessions]').forEach(panel => { panel.open = false; });
   }));
   root.addEventListener('click', async event => {
-    const button = event.target.closest('[data-action], #save-retention, #save-interval, #save-diagnostics, #test-notification');
+    const button = event.target.closest('[data-action], [data-herdr], #save-retention, #save-interval, #save-diagnostics, #test-notification');
     if (!button) return;
     button.disabled = true;
     submitting++;
     try {
-      if (button.id === 'save-retention') {
+      if (button.dataset.herdr) {
+        const choice = button.dataset.herdr;
+        const prompt = choice === 'enable'
+          ? 'Download and enable Herdr Core? Connected clients get root shell access.'
+          : 'Stop idle Core and disable startup? Saved state will be preserved.';
+        if (!window.confirm(prompt)) return;
+        await request({action: 'herdr', choice, confirm: true});
+        message.textContent = 'Herdr request queued.';
+      } else if (button.id === 'save-retention') {
         if (!retention.reportValidity()) return;
         await request({action: 'settings', closed_session_days: retention.valueAsNumber});
         retentionEdited = false;

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0 — Optional Herdr Core
+
+- Add confirmed installation and disable controls for Core 0.1.23. Default to disabled. Keep the local socket private and restore saved identity offline.
+- Wait for enabled agents before startup. Refuse disable and maintenance while terminals are active. Session recovery remains pending.
+
 ## 0.2.0 — Signed upstream releases
 
 - Existing installations keep saving state. Review the channel and automatic update setting for each agent before enabling vendor downloads. Fresh installations use stable releases. Program rollback preserves user state.

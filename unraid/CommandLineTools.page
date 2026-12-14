@@ -137,6 +137,14 @@ Icon="terminal"
 </fieldset>
 <?php endforeach; ?>
 </div>
+<details data-panel="Configuration" hidden>
+  <summary>Herdr Core</summary>
+  <p data-core-status role="status">Checking Core…</p>
+  <p>Desktop preview. Wait for lifecycle validation before production use. Core starts after enabled agents accept sessions. Conversation recovery is unavailable.</p>
+  <p>Only connect trusted clients. Herdr terminals run as root. Use an existing SSH connection to root@HOST with your server’s LAN or Tailscale address. In Herdr use <code>hc machine add root@HOST</code> without installing another copy.</p>
+  <button type="button" data-herdr="enable" disabled>Install and enable</button>
+  <button type="button" data-herdr="disable" disabled>Disable</button>
+</details>
 <p data-panel="Configuration" hidden>Disabling a tool pauses scheduled operations and preserves its files and native updater policy. Existing processes may need restarting. Running Codex daemons are never restarted here.</p>
 </div>
 <script src="/plugins/ai-cli-manager/scripts/settings.js?v=@VERSION@"></script>
