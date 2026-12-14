@@ -1,5 +1,13 @@
 # Desktop validation
 
+## 0.9.0 distribution checks
+
+Run `packaging/verify.sh` and `packaging/reproduce.sh` from a clean checkout. The independent rebuild uses another source and target path with a restrictive umask. Promotion tests use disposable repositories and simulated GitHub responses. They do not authorize a release.
+
+## 0.8.0 CI artifact
+
+[CI](https://github.com/GoogilyBoogily/unraid-ai-cli-manager/actions/runs/49198556899) passed at `f22ea9058fcb83a115972bbb2e30d9687f76e462`. Package SHA256 `a98f7e0777c39799a06b1cbc4de1e46be9064362195580d556f5103d7b53d17b`. Manifest SHA256 `cbea966125d21050cf7f68209a71fe7a04f2385db4fab9492244a78465de4b5a`.
+
 ## 0.8.0 desktop dashboard and session controls
 
 The isolated Core lab in `tests/herdr-core.sh` uses a synthetic agent to check session organization, external and stale stop refusals, confirmed stops, exact-ID resume after remapping and typed creation. The pinned Core rejected names longer than 32 characters. Generated names now fit that limit. Chromium checks used rendered PHP and mocked responses at 390 and 1440 pixels for the eight views, session controls, text escaping and Skillshare navigation.

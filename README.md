@@ -118,7 +118,7 @@ Initialize/Adopt and restore add command hooks for `SessionStart`, `Stop` and `S
 
 ## Desktop development
 
-Use Rust 1.96.0 and an x86_64 Linux desktop with rsync, PHP CLI, Node.js, Python 3, GNU tar, xz, binutils, and musl-tools. The pinned toolchain supplies rustfmt and Clippy. No production SSH connection is required.
+Use Rust 1.96.0 and an x86_64 Linux desktop with rsync, PHP CLI, Node.js, Python 3.11+, GNU tar, xz, binutils, and musl-tools. The pinned toolchain supplies rustfmt and Clippy. No production SSH connection is required.
 
 ```bash
 rustup target add x86_64-unknown-linux-musl
@@ -129,7 +129,7 @@ If PHP isn't on PATH, set `AI_CLI_MANAGER_PHP` to its CLI executable. For a relo
 
 Fixtures use private temporary roots beneath `/tmp` and synthetic tool packages. `test-support` is required for fixture-root/program overrides. The production build rejects `AI_CLI_MANAGER_TEST_ROOT`, and the package builder checks that guard. Tests don't read or copy production CLI homes. Never package a test-support executable.
 
-`packaging/build.sh` produces `dist/ai-cli-manager-0.4.0-x86_64-1.txz`, `dist/ai-cli-manager.plg`, and `dist/SHA256SUMS`. It checks static ELF linkage, normalizes archive metadata, and embeds the package SHA256 in the manifest. Both the manifest and archive are listed in `SHA256SUMS`. CI and the draft release run the same verification script. It doesn't bundle vendor CLIs or replace system libraries. Codex downloads also need GNU tar and gzip. Runtime requirements are rsync, curl, sha256sum, mountpoint, bash/sh, logger, and Unraid's notify/update_cron helpers. JSON/TOML parsing, SQLite, locks, and time limits are handled by Rust and privately linked SQLite.
+`packaging/build.sh` writes the static Slackware archive, Stable and Beta manifests, build provenance and SHA256SUMS to `dist/`. From a clean checkout, run `packaging/reproduce.sh` after verification to compare an independent build. See the [distribution guide](docs/distribution.md) for channel selection and promotion. It doesn't bundle vendor CLIs or replace system libraries. Codex downloads also need GNU tar and gzip. Runtime requirements are rsync, curl, sha256sum, mountpoint, bash/sh, logger, and Unraid's notify/update_cron helpers. JSON/TOML parsing, SQLite, locks, and time limits are handled by Rust and privately linked SQLite.
 
 Actual desktop results and review corrections are recorded in [desktop validation](docs/desktop-validation.md). Release packages retain dependency license/notice texts under `/usr/share/doc/ai-cli-manager/licenses`.
 
@@ -173,7 +173,7 @@ Uninstall drains work, attempts the bounded final backup, clears only the manage
 
 ## Releases and Community Applications
 
-CI builds reviewable desktop artifacts. The manual release workflow creates a draft prerelease, never an automatic public release. After the [server gates](docs/server-validation.md) pass, add verified vendor targets, build a beta, and publish its manifest at the repository root. Then add listing XML and `ca_profile.xml`, run Community Applications Validate and Scan, and request manual review. These listing files are deliberately deferred until server validation.
+Public CI checks reproducibility. The manual Development workflow stages a private draft for supervised validation. Beta and Stable reuse the tested archive. [Server acceptance](docs/server-validation.md) and Community Applications review remain open.
 
 [Project](https://github.com/GoogilyBoogily/unraid-ai-cli-manager) · [Support/issues](https://github.com/GoogilyBoogily/unraid-ai-cli-manager/issues) · [Upstream contracts](docs/upstream-contracts.md)
 

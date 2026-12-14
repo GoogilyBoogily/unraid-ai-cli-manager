@@ -82,6 +82,8 @@ with tarfile.open(archive) as package:
     assert '<details data-technical>' in body and 'data-action="initialize" hidden' in body
     assert package.getmember('./usr/local/emhttp/plugins/ai-cli-manager/scripts/settings.js').size > 0
     members=package.getmembers()
+    assert len({m.mtime for m in members})==1
+    assert all(m.mode == (0o755 if m.isdir() or m.mode & 0o111 else 0o644) for m in members)
     assert all(m.uid==0 and m.gid==0 and not m.issym() and not m.islnk() for m in members)
     paths={m.name.removeprefix('./') for m in members}
     for required in ['usr/local/sbin/ai-cli-manager','usr/local/emhttp/plugins/ai-cli-manager/include/actions.php','usr/local/emhttp/plugins/dynamix.plugin.manager/post-hooks/ai-cli-manager','install/slack-desc']:

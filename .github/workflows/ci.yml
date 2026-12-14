@@ -19,12 +19,9 @@ jobs:
       - name: Install desktop build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y musl-tools rsync php-cli
+          sudo apt-get install -y musl-tools=1.2.4-2 rsync php-cli
           rustup toolchain install 1.96.0 --profile minimal --component clippy --component rustfmt --target x86_64-unknown-linux-musl
       - name: Verify and package
         run: packaging/verify.sh
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: desktop-preview
-          path: dist/
-          if-no-files-found: error
+      - name: Compare clean rebuild
+        run: packaging/reproduce.sh

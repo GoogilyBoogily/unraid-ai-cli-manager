@@ -1,11 +1,12 @@
 <?xml version="1.0" standalone="yes"?>
 <PLUGIN name="ai-cli-manager" author="GoogilyBoogily" version="@VERSION@"
  min="7.3.4" max="7.999.999"
- pluginURL="https://raw.githubusercontent.com/GoogilyBoogily/unraid-ai-cli-manager/main/ai-cli-manager.plg"
+ pluginURL="https://raw.githubusercontent.com/GoogilyBoogily/unraid-ai-cli-manager/main/@CHANNEL@ai-cli-manager.plg"
  support="https://github.com/GoogilyBoogily/unraid-ai-cli-manager/issues"
  launch="Settings/CommandLineTools" icon="terminal">
 <CHANGES>
 ### @VERSION@
+Verify the release channel before installation. Switching channels does not change the installed package.
 Manage Herdr sessions under Sessions. Configure notification severity and cooldowns under Diagnostics.
 Skillshare is optional and disabled by default. Review the source and permissions before enabling synchronization.
 Optional provider assignments, terminal sign-in and credential encryption. Provision a separate key before enabling encryption.

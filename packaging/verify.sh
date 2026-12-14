@@ -12,6 +12,8 @@ for page in unraid/include/*.php unraid/CommandLineTools.page; do
 done
 node --check unraid/scripts/settings.js
 bash -n packaging/build.sh
+bash -n packaging/reproduce.sh
+python3 tests/release.py
 for entry in unraid/event/* unraid/plugin-post-hook; do sh -n "$entry"; done
 packaging/build.sh
 (cd dist && sha256sum --check SHA256SUMS)

@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+umask 022
+unset XZ_OPT XZ_DEFAULTS TAR_OPTIONS CARGO_ENCODED_RUSTFLAGS
+export LC_ALL=C TZ=UTC
+SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+export SOURCE_DATE_EPOCH
+[[ $SOURCE_DATE_EPOCH =~ ^[0-9]+$ ]]
+registry=${CARGO_HOME:-$HOME/.cargo}/registry
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$PWD=/src"$'\x1f'"--remap-path-prefix=$registry=/cargo/registry"
+export CFLAGS_x86_64_unknown_linux_musl="-ffile-prefix-map=$PWD=/src -ffile-prefix-map=$registry=/cargo/registry"
 version=$(sed -n 's/^version = "\([0-9][0-9.]*\)"$/\1/p' Cargo.toml | head -n1)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Invalid package version' >&2; exit 1; }
 for program in cargo install tar xz sha256sum readelf python3; do command -v "$program" >/dev/null || { echo "Missing build tool: $program" >&2; exit 1; }; done
@@ -9,7 +18,8 @@ binary=${CARGO_TARGET_DIR:-target}/x86_64-unknown-linux-musl/release/ai-cli-mana
 if readelf -l "$binary" | grep -q 'INTERP' || readelf -d "$binary" | grep -q 'NEEDED'; then echo 'Release binary must be fully static' >&2; exit 1; fi
 mkdir -p dist
 stage=$(mktemp -d)
-trap 'rm -rf -- "$stage"' EXIT
+archive=$(mktemp dist/.package.XXXXXXXX)
+trap 'rm -rf -- "$stage" "$archive"' EXIT
 printf 'ai-cli-manager-fixture-v1\n' > "$stage/.ai-cli-manager-fixture"
 if AI_CLI_MANAGER_TEST_ROOT="$stage" "$binary" status --json > /dev/null 2> "$stage/fixture-error"; then echo 'Release binary accepted a fixture override' >&2; exit 1; fi
 grep -q 'fixture_override_forbidden' "$stage/fixture-error" || { echo 'Release fixture guard did not reject the override' >&2; exit 1; }
@@ -35,20 +45,8 @@ ai-cli-manager: Explicit initialization, immutable generations, and tracked jobs
 ai-cli-manager: No vendor CLIs are bundled.
 DESCRIPTION
 package="ai-cli-manager-$version-x86_64-1.txz"
-SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}
-export SOURCE_DATE_EPOCH
-# Normalize metadata without changing the private state permissions enforced at runtime.
-tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -C "$stage" -cJf "dist/$package" .
-python3 - "$version" "$package" <<'PY'
-import hashlib
-import pathlib
-import sys
-version, name = sys.argv[1:]
-archive = pathlib.Path('dist') / name
-checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
-template = pathlib.Path('packaging/ai-cli-manager.plg.in').read_text()
-pathlib.Path('dist/ai-cli-manager.plg').write_text(template.replace('@VERSION@', version).replace('@SHA256@', checksum))
-manifest = pathlib.Path('dist/ai-cli-manager.plg')
-pathlib.Path('dist/SHA256SUMS').write_text(f'{checksum}  {name}\n{hashlib.sha256(manifest.read_bytes()).hexdigest()}  {manifest.name}\n')
-PY
-printf 'Built dist/%s and dist/ai-cli-manager.plg\n' "$package"
+tar --format=gnu --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
+  --mode='u=rwX,go=rX' -C "$stage" -cf - . | xz -T1 -6 > "$archive"
+chmod 644 "$archive"
+mv "$archive" "dist/$package"
+python3 packaging/release.py build dist

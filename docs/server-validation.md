@@ -41,7 +41,7 @@ This resolves the earlier signed-out ambiguity for the observed startup window. 
 
 ## Read-only preflight
 
-Start on BadDong after source review. Use a reviewed commit and build it with `packaging/verify.sh`. Record the commit and both SHA256 values independently. Copy only the three files from `dist/` into a private RAM directory. Compare the checksums with the trusted build record before running anything as root. Keep the flash drive, UserScripts, CLI homes and array unchanged for this step.
+Start on BadDong after source review. Use the reviewed [Development bundle](distribution.md). Record the source commit and SHA256SUMS digest independently. Copy only the five verified assets into a private RAM directory. Compare the checksums with the trusted build record before running anything as root. Keep the flash drive, UserScripts, CLI homes and array unchanged for this step.
 
 From the directory containing those files, run the following in a root shell. Use the exact archive name recorded for this build.
 
@@ -49,9 +49,10 @@ From the directory containing those files, run the following in a root shell. Us
 (
   set -eu
   umask 077
+  printf '%s  SHA256SUMS\n' "$DIGEST" | sha256sum --check -
   sha256sum --check SHA256SUMS
   work=$(mktemp -d /tmp/ai-cli-preflight.XXXXXXXX)
-  tar -xJf ai-cli-manager-0.1.5-x86_64-1.txz -C "$work" ./usr/local/sbin/ai-cli-manager
+  tar -xJf ai-cli-manager-0.9.0-x86_64-1.txz -C "$work" ./usr/local/sbin/ai-cli-manager
   "$work/usr/local/sbin/ai-cli-manager" preflight --tool all --json
 )
 ```
@@ -69,7 +70,7 @@ Obtain explicit approval for installation and migration. With the array up, conf
 
 Verify the newly installed plugin remains inert on a host without settings. Follow [migration](migration.md) one tool at a time. Retain all legacy files. Confirm both schedule copies and the live crontab after each adoption. Inspect `/run/ai-cli-manager/start.json` and `start-errors.json` for restore receipts and cron or monitor failures. Verify a new state save before any separately approved array stop or reboot.
 
-Test the official vendor release and its unattended update controls independently on a disposable Unraid setup first. Only then review a catalog entry for that version, rebuild and test managed installation and updates. Leave the catalog empty for any unverified tool. Keep Herdr deployment and automatic conversation resumption out of this pilot until the manager passes the gates below.
+Test the official vendor release and its unattended update controls independently on a disposable Unraid setup first. Record the tested version and the observed update behavior.
 
 ## Evidence checklist
 
@@ -101,21 +102,14 @@ Use an isolated Unraid test system with disposable homes. Never add a release to
 3. Exercise manual vendor commands separately. A user-requested daemon update may restart the daemon. Never run that test against a live session. Verify Update Now with manager scheduling both off and on, the 04:00 path, deferral, same version, explicit downgrade, failed validation, rollback and failed persistence. Compare launchers, bundled helpers and both recovery points.
 4. Record the OS build, architecture, versions, script digests, result, duration and a redacted description of network observations here. A configured policy or a matching version alone cannot establish suppression.
 
-## Approve a vendor target
+## Promote the tested package
 
-Only after the matching tests pass, put the exact stable numeric version, the reviewed installer script’s lowercase 64-character `installer_sha256` and `server_verified: true` into `packaging/approved-versions.json` for that tool. Recheck official installer/configuration interfaces and retain vendor integrity checks. Run all desktop checks again and review the catalog/evidence change. A version number alone isn't update-policy evidence.
+Review each agent’s upstream settings and verify current vendor controls. The old approved-version catalog was retired in 0.2.0. A working download does not prove that native unattended updates are suppressed.
 
-The catalog accepts a primary entry per tool and optional `additional_claude` and `additional_codex` arrays of entries. Use `latest_stable: true` for the stable channel. Confirm the version, verification evidence and channel before publishing the manager. Both channels require server verification.
+Complete the [distribution checklist](distribution.md) before changing either manifest. Record the BadDong Beta pilot and the separate DongDaDong Stable result. Both are pending.
 
-The empty Codex entry blocks fresh Codex installs and managed Codex updates. Existing supported package layouts can still be adopted and persisted for supervised tests. Don't flip the verification flag to make the UI green.
-
-## Publish a beta
-
-1. Complete the required gates and independent code review. Make server evidence reviewable without uploading private CLI state.
-2. Run the draft release workflow on the reviewed commit. Inspect the static `.txz`, package SHA256, manifest compatibility bounds, changelog, and URLs.
-3. Publish a beta only after review. Copy its generated manifest to root `ai-cli-manager.plg` on the release branch so the raw install/update URL exists and references the immutable release asset.
-4. Add plugin listing XML and root `ca_profile.xml` with real project/support links. Follow the current [Community Applications submission requirements](https://ca.unraid.net/submit/help) and [repository XML contract](https://ca.unraid.net/submit/help/repository-xml).
-5. Run Community Applications Validate, then Scan, and submit for manual review. Record the results. Don't advertise support beyond versions actually tested.
+1. Add plugin listing XML and root `ca_profile.xml` with real project/support links. Follow the current [Community Applications submission requirements](https://ca.unraid.net/submit/help) and [repository XML contract](https://ca.unraid.net/submit/help/repository-xml).
+2. Run Community Applications Validate, then Scan, and submit for manual review. Record the results. Don't advertise support beyond versions actually tested.
 
 ### Dashboard and diagnostic checks
 
@@ -125,7 +119,7 @@ The empty Codex entry blocks fresh Codex installs and managed Codex updates. Exi
 
 ### Session observations
 
-Use disposable sessions for each CLI. Verify SessionStart, Stop and SessionEnd delivery and inspect Codex hook trust. Compare the session ID, original working directory and running process with the private session list. Check concurrent sessions, normal exits, ambiguous ends, interrupted sessions, offline cold boot, missing projects and repeated array starts. Check that the dashboard never starts a process. Manually verify the copied resume command opens the same session at an idle prompt. Keep IDs, directories and transcripts out of shared reports.
+Use disposable sessions for each CLI. Verify SessionStart, Stop and SessionEnd delivery and inspect Codex hook trust. Compare the session ID, original working directory and running process with the private session list. Check concurrent sessions, normal exits, ambiguous ends, interrupted sessions, offline cold boot, missing projects and repeated array starts. Check that viewing Sessions starts no agent. Explicitly start a disposable native session and confirm Herdr ownership before using Stop. Manually verify the copied resume command opens the same session at an idle prompt. Keep IDs, directories and transcripts out of shared reports.
 
 ## 0.1.6 adapter verification
 

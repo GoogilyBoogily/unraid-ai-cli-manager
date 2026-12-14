@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0 — Distribution candidate
+
+- Compare independent builds and record tool versions, source commit and digests.
+- Stage Development privately. Verify Beta and Stable against the same reviewed package before publication.
+- Keep live acceptance and Community Applications submission separate from desktop checks.
+
 ## 0.8.0 — Dashboard and sessions
 
 - Separate agent settings, sessions and Herdr controls. Find Skillshare under Settings.

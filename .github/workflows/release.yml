@@ -1,46 +1,79 @@
-name: Draft release
+name: Release candidate
 on:
   workflow_dispatch:
+    inputs:
+      stage:
+        type: choice
+        required: true
+        options: [development, beta, stable]
+      source:
+        description: Full Development commit for promotion
+        type: string
+      digest:
+        description: Reviewed SHA256SUMS digest for promotion
+        type: string
+      pilot:
+        description: BadDong validation record URL for Stable
+        type: string
 permissions:
   contents: read
+concurrency: release-candidate
 jobs:
-  package:
+  candidate:
+    if: github.ref == 'refs/heads/main'
+    environment: release
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - name: Install build tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y musl-tools rsync php-cli
-          rustup toolchain install 1.96.0 --profile minimal --component clippy --component rustfmt --target x86_64-unknown-linux-musl
-      - name: Verify and package
-        run: packaging/verify.sh
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: draft-package
-          path: dist/
-          if-no-files-found: error
-  draft:
-    needs: package
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 30
     permissions:
       contents: write
+      actions: read
     steps:
+      - name: Require configured release environment
+        env:
+          READY: ${{ vars.RELEASE_APPROVALS_CONFIGURED }}
+        run: test "$READY" = true
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: draft-package
-          path: dist/
-      - name: Create reviewable draft
+          fetch-depth: 0
+      - name: Build and compare Development packages
+        if: inputs.stage == 'development'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools=1.2.4-2 rsync php-cli
+          rustup show active-toolchain
+          packaging/verify.sh
+          packaging/reproduce.sh
+      - name: Stage private draft
+        if: inputs.stage == 'development'
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
-          version=$(sed -n 's/^version = "\([0-9][0-9.]*\)"$/\1/p' Cargo.toml | head -n1)
-          gh release create "v$version" dist/* --draft --prerelease --target "$GITHUB_SHA" --title "AI CLI Manager $version desktop preview" --notes-file docs/release-notes.md
+          version=$(jq -er .version dist/provenance.json)
+          tag="v$version"
+          refs=$(git ls-remote --tags origin "refs/tags/$tag")
+          test -z "$refs"
+          tags=$(gh api --paginate 'repos/{owner}/{repo}/releases?per_page=100' --jq '.[].tag_name')
+          if grep -Fxq "$tag" <<< "$tags"; then
+            echo "A release or draft for $tag already exists" >&2
+            exit 1
+          fi
+          jq -e --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" '.commit == $sha and .run == $run and .dirty == false' dist/provenance.json
+          gh release create "$tag" "dist/ai-cli-manager-$version-x86_64-1.txz" dist/ai-cli-manager.plg dist/ai-cli-manager-beta.plg dist/provenance.json dist/SHA256SUMS \
+            --draft --prerelease --target "$GITHUB_SHA" --title "AI Agent Manager $version" --notes-file docs/release-notes.md
+      - name: Verify existing release for manual promotion
+        if: inputs.stage != 'development'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ inputs.source }}
+          STAGE: ${{ inputs.stage }}
+          DIGEST: ${{ inputs.digest }}
+          PILOT: ${{ inputs.pilot }}
+        run: |
+          [[ "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$SOURCE" "$GITHUB_SHA"
+          if [[ "$STAGE" == stable ]]; then
+            [[ "$PILOT" =~ ^https://github.com/GoogilyBoogily/unraid-ai-cli-manager/(issues|pull)/[0-9]+$ ]] || exit 1
+            echo "Review BadDong evidence at $PILOT" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          python3 packaging/release.py "$STAGE" candidate --source "$SOURCE" --digest "$DIGEST"
