@@ -224,6 +224,7 @@
         field(tool.authentication === 'file_present' ? list : notices, 'Authentication', {file_present: 'Credential file present, sign-in unverified', missing_or_external: 'No local credential file. Check terminal sign-in.', invalid: 'Invalid credential file', unsupported: 'Unsupported', unknown: 'Unknown'}[tool.authentication]);
         field(list, 'Conversation state', {state_ready: 'Ready for a resume attempt', previous_generation: 'Previous recovery point', unavailable: 'Unavailable'}[tool.conversation_recovery]);
         field(tool.accepting_sessions ? list : notices, 'Accepting new sessions', tool.accepting_sessions ? 'Yes' : 'Wait or review status');
+        if (tool.release_integrity) field(list, 'Release integrity policy', tool.release_integrity === 'pinned' ? 'Archive SHA-256 pinned' : 'GitHub release digest only');
         field(list, 'Server compatibility', tool.vendor_approved ? 'Pilot tested' : 'Unverified');
         field(list, 'Running CLI', tool.versions.running.join(', ') || 'None');
         if (tool.job?.refusal) field(notices, 'Request declined', tool.job.refusal);
@@ -259,6 +260,8 @@
     input.disabled = true;
     submitting++;
     try {
+      if (input.dataset.setting === 'allow_root_recovery' && input.checked &&
+          !window.confirm('Allow automatic recovery as root? Review provider settings, project trust and extensions first. Pi has no built-in shell approval gate.')) return;
       if (input.dataset.setting === 'upstream_enabled' && input.checked &&
           !window.confirm('Allow official releases for this agent? Automatic updates run at 04:00 when enabled. Releases may be untested on Unraid.')) return;
       if (input.dataset.reserve && !input.reportValidity()) return;

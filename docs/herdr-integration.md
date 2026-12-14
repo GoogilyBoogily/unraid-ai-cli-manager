@@ -1,5 +1,11 @@
 # Managed Herdr Core
 
+## OpenCode and Pi in 0.5.0
+
+Automatic recovery requires **Allow Herdr to resume interrupted sessions as root** separately for each agent. Review trusted extensions and project configuration before enabling it. Pi can run shell commands without a built-in approval gate. OpenCode uses standalone mode, with configuration under `/root/.opencode-managed/config/opencode`. The manager blocks automatic recovery on detected allow rules or unreadable permission settings. This check cannot audit arbitrary extension behavior.
+
+The OpenCode TUI plugin reports the current route. Recovery checks an unarchived top-level session and directory in both SQLite copies. The Pi extension reports UI lifecycle events. Recovery checks the exact session header and directory in both copies and passes the unique live file path to Pi. Neither adapter supports project remapping. Disabled extensions or missed hooks can prevent recovery. Unconfirmed intent needs review. Never use a recent database entry alone as evidence that a session was active.
+
 ## Desktop preview in 0.4.0
 
 Core is optional and disabled by default. Keep production activation pending until the lifecycle gates pass. Test on BadDong before DongDaDong. Each host has an independent identity. Desktop, mods and the iPhone client stay off Unraid.

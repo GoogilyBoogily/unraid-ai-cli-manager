@@ -20,16 +20,25 @@ impl Preferences {
             .as_deref()
             .is_none_or(|s| label(s) && s.as_bytes()[0].is_ascii_alphanumeric())
             && self.effort.as_deref().is_none_or(|s| {
-                matches!(s, "low" | "medium" | "high")
+                tool.effort_args(s).is_some() && matches!(s, "low" | "medium" | "high")
                     || matches!((tool, s), (Tool::Claude, "max") | (Tool::Codex, "xhigh"))
             })
     }
     fn parse(tool: Tool, id: &str, args: &[&str]) -> Option<Self> {
         let mut prefs = Self::default();
-        let mut remaining = args;
+        let mut remaining = if tool == Tool::Opencode {
+            args.strip_prefix(&["--standalone"]).unwrap_or(args)
+        } else {
+            args
+        };
         while let [key, value, rest @ ..] = remaining {
             match (tool, *key) {
-                (Tool::Claude, "--resume" | "-r") | (Tool::Codex, "resume") if *value == id => {}
+                (_, flag)
+                    if (flag == tool.resume_flag() || tool == Tool::Claude && flag == "-r")
+                        && *value == id => {}
+                (Tool::Pi, "--session")
+                    if Path::new(value).is_absolute()
+                        && value.ends_with(&format!("_{id}.jsonl")) => {}
                 (_, "--model" | "-m") => prefs.model = Some(value.to_string()),
                 (Tool::Claude, "--effort") => prefs.effort = Some(value.to_string()),
                 (Tool::Codex, "-c" | "--config") => {
@@ -131,6 +140,11 @@ fn safe_file(file: &Path, tool: Tool) -> Result<bool> {
     }
     let bytes = fs::read(file).context("cannot read permission policy")?;
     match tool {
+        Tool::Pi => Ok(false),
+        Tool::Opencode => {
+            let config: Value = serde_json::from_slice(&bytes)?;
+            Ok(config.is_object() && restricted_opencode(&config))
+        }
         Tool::Claude => {
             let config: Value = serde_json::from_slice(&bytes)?;
             let restricted = config["permissions"].get("allow").is_none_or(|rules| {
@@ -171,10 +185,47 @@ fn safe_file(file: &Path, tool: Tool) -> Result<bool> {
     }
 }
 
+fn restricted_opencode(value: &Value) -> bool {
+    match value {
+        Value::Object(fields) => fields.iter().all(|(key, value)| match key.as_str() {
+            "permission" | "permissions" => restricted_grant(value),
+            "tools" => false,
+            _ => restricted_opencode(value),
+        }),
+        Value::Array(entries) => entries.iter().all(restricted_opencode),
+        _ => true,
+    }
+}
+fn restricted_grant(value: &Value) -> bool {
+    match value {
+        Value::Object(fields) => fields.values().all(restricted_grant),
+        Value::String(action) => matches!(action.as_str(), "ask" | "deny"),
+        _ => false,
+    }
+}
+fn opencode_policy(root: &Path) -> Result<bool> {
+    if root.is_symlink() || root.parent().is_some_and(Path::is_symlink) {
+        return Ok(false);
+    }
+    for name in [
+        "opencode.json",
+        "opencode.jsonc",
+        "config.json",
+        "cli.json",
+        "cli.jsonc",
+    ] {
+        if !safe_file(&root.join(name), Tool::Opencode)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
 fn safe_policy(root: &Path, tool: Tool) -> Result<bool> {
     match tool {
         Tool::Claude => Ok(safe_file(&root.join("settings.json"), tool)?
             && safe_file(&root.join("settings.local.json"), tool)?),
+        Tool::Pi => Ok(true),
+        Tool::Opencode => opencode_policy(&root.join("config/opencode")),
         Tool::Codex => safe_file(&root.join("config.toml"), tool),
     }
 }
@@ -182,11 +233,23 @@ fn safe_policy(root: &Path, tool: Tool) -> Result<bool> {
 fn safe_layers(env: &Environment, tool: Tool, cwd: &str) -> Result<bool> {
     let state = tool.persistence().state;
     for dir in Path::new(cwd).ancestors() {
+        if tool == Tool::Opencode {
+            let project = env.path(dir);
+            if !safe_file(&project.join("opencode.json"), tool)?
+                || !safe_file(&project.join("opencode.jsonc"), tool)?
+                || !opencode_policy(&project.join(".opencode"))?
+            {
+                return Ok(false);
+            }
+            continue;
+        }
         if !safe_policy(&env.path(dir).join(state), tool)? {
             return Ok(false);
         }
     }
     match tool {
+        Tool::Pi => Ok(true),
+        Tool::Opencode => opencode_policy(&env.path("/etc/opencode")),
         Tool::Codex => safe_policy(&env.path("/etc/codex"), tool),
         Tool::Claude => {
             let root = env.path("/etc/claude-code");
@@ -209,12 +272,38 @@ fn safe_layers(env: &Environment, tool: Tool, cwd: &str) -> Result<bool> {
 }
 
 fn transcript(root: &Path, tool: Tool, id: &str, cwd: &str) -> Result<bool> {
+    transcript_at(root, tool, id, cwd, false)
+}
+
+fn transcript_at(root: &Path, tool: Tool, id: &str, cwd: &str, saved: bool) -> Result<bool> {
+    if tool == Tool::Opencode {
+        if !id.starts_with("ses_") {
+            return Err(INVALID_RECORD);
+        }
+        let database = tools::opencode_database(root, saved)?;
+        Ok(database.query_row(
+            "SELECT EXISTS(SELECT 1 FROM session_v2 WHERE id=?1 AND directory=?2
+             AND parent_id IS NULL AND time_archived IS NULL)",
+            [id, cwd],
+            |row| row.get(0),
+        )?)
+    } else {
+        Ok(transcript_file(root, tool, id, cwd)?.is_some())
+    }
+}
+pub(super) fn transcript_file(
+    root: &Path,
+    tool: Tool,
+    id: &str,
+    cwd: &str,
+) -> Result<Option<std::path::PathBuf>> {
     let folder = root.join(match tool {
+        Tool::Opencode => return Err(INVALID_RECORD),
         Tool::Claude => "projects",
-        Tool::Codex => "sessions",
+        Tool::Codex | Tool::Pi => "sessions",
     });
     if !tools::entry_exists(&folder)? {
-        return Ok(false);
+        return Ok(None);
     }
     if !folder
         .symlink_metadata()
@@ -226,18 +315,21 @@ fn transcript(root: &Path, tool: Tool, id: &str, cwd: &str) -> Result<bool> {
     let suffix = match tool {
         Tool::Claude => format!("{id}.jsonl"),
         Tool::Codex => format!("-{id}.jsonl"),
+        Tool::Pi => format!("_{id}.jsonl"),
+        Tool::Opencode => return Err(INVALID_RECORD),
     };
-    let mut found = false;
+    let mut found = None;
     for path in tools::walk(&folder)? {
         let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
             continue;
         };
         if !(name == suffix
+            || tool == Tool::Pi && name.ends_with(&suffix)
             || tool == Tool::Codex && name.starts_with("rollout-") && name.ends_with(&suffix))
         {
             continue;
         }
-        if found
+        if found.is_some()
             || !path
                 .symlink_metadata()
                 .context("cannot inspect transcript")?
@@ -250,13 +342,17 @@ fn transcript(root: &Path, tool: Tool, id: &str, cwd: &str) -> Result<bool> {
             .custom_flags(
                 (rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32,
             )
-            .open(path)
+            .open(&path)
             .context("cannot verify transcript")?;
         let input = io::BufReader::new(file.take(4 << 20));
         for line in input.split(b'\n') {
             let line = line.context("cannot read transcript header")?;
             let row: Value = serde_json::from_slice(&line).map_err(|_| INVALID_RECORD)?;
             let (actual, dir) = match tool {
+                Tool::Pi if row["type"] == "session" && row["version"] == 3 => {
+                    (&row["id"], &row["cwd"])
+                }
+                Tool::Pi => return Err(INVALID_RECORD),
                 Tool::Claude if row.get("sessionId").is_some() && row.get("cwd").is_some() => {
                     (&row["sessionId"], &row["cwd"])
                 }
@@ -268,7 +364,7 @@ fn transcript(root: &Path, tool: Tool, id: &str, cwd: &str) -> Result<bool> {
             if actual != id || dir != cwd {
                 return Err(INVALID_RECORD);
             }
-            found = true;
+            found = Some(path);
             break;
         }
     }
@@ -299,12 +395,92 @@ pub(super) fn verified(
     {
         return Err(INVALID_RECORD);
     }
-    Ok(transcript(&saved, tool, id, &e.original)? && transcript(&live, tool, id, &e.original)?)
+    Ok(transcript_at(&saved, tool, id, &e.original, true)?
+        && transcript(&live, tool, id, &e.original)?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pi_requires_a_unique_matching_header_and_no_prompt() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("sessions/project");
+        fs::create_dir_all(&dir).unwrap();
+        let first = dir.join("time_abc.jsonl");
+        fs::write(
+            &first,
+            r#"{"type":"session","version":3,"id":"abc","cwd":"/work"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            transcript_file(temp.path(), Tool::Pi, "abc", "/work").unwrap(),
+            Some(first.clone())
+        );
+        assert!(transcript(temp.path(), Tool::Pi, "abc", "/other").is_err());
+        fs::copy(&first, dir.join("copy_abc.jsonl")).unwrap();
+        assert!(transcript(temp.path(), Tool::Pi, "abc", "/work").is_err());
+        assert!(
+            Preferences::parse(Tool::Pi, "abc", &["--session", "abc", "do something"]).is_none()
+        );
+        assert!(
+            Preferences::parse(Tool::Pi, "abc", &["--session", "/tmp/time_abc.jsonl"]).is_some()
+        );
+    }
+
+    #[test]
+    fn opencode_checks_committed_identity_without_writing_to_the_snapshot() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let dir = root.join("data/opencode");
+        fs::create_dir_all(&dir).unwrap();
+        let db = rusqlite::Connection::open(dir.join("opencode.db")).unwrap();
+        db.execute_batch("CREATE TABLE session_v2(id,directory,parent_id,time_archived); INSERT INTO session_v2 VALUES('ses_a','/work',NULL,NULL),('ses_b','/work','ses_a',NULL),('ses_c','/work',NULL,1)").unwrap();
+        drop(db);
+        use std::os::fd::AsRawFd;
+        let lease = fs::File::open(root).unwrap();
+        let anchor = PathBuf::from(format!("/proc/self/fd/{}/.", lease.as_raw_fd()));
+        let nested = anchor.join("saved");
+        fs::create_dir(&nested).unwrap();
+        fs::rename(root.join("data"), nested.join("data")).unwrap();
+        let check = |id, cwd| transcript_at(&nested, Tool::Opencode, id, cwd, true).unwrap();
+        assert!(check("ses_a", "/work"));
+        assert!(!check("ses_a", "/other"));
+        for id in ["ses_b", "ses_c", "ses_missing"] {
+            assert!(!check(id, "/work"))
+        }
+        assert_eq!(
+            fs::read_dir(nested.join("data/opencode")).unwrap().count(),
+            1
+        );
+        assert!(
+            Preferences::parse(
+                Tool::Opencode,
+                "ses_a",
+                &["--standalone", "--session", "ses_a"]
+            )
+            .is_some()
+        );
+        assert!(Preferences::parse(Tool::Opencode, "ses_a", &["--session", "ses_b"]).is_none());
+        assert!(Preferences::parse(Tool::Opencode, "ses_a", &["run", "hello"]).is_none());
+    }
+
+    #[test]
+    fn opencode_permissions_fail_closed() {
+        let temp = tempfile::tempdir().unwrap();
+        let policy = temp.path().join("opencode.json");
+        for rule in [
+            r#"{"permission":"allow"}"#,
+            r#"{"agent":{"build":{"permission":{"bash":{"*":"allow"}}}}}"#,
+            r#"{"tools":{"edit":true}}"#,
+        ] {
+            fs::write(&policy, rule).unwrap();
+            assert!(!opencode_policy(temp.path()).unwrap());
+        }
+        fs::write(&policy, r#"{"permission":{"bash":"ask","edit":"deny"}}"#).unwrap();
+        assert!(opencode_policy(temp.path()).unwrap());
+    }
+
     #[test]
     fn reject_noninteractive_and_elevated_launches() {
         for args in [

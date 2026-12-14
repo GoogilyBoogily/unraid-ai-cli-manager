@@ -272,11 +272,22 @@ impl Watches {
                 }
             };
             let name = event.file_name().map_or(&[][..], |name| name.to_bytes());
-            if event.wd() == self.launchers && name != tool.name().as_bytes() && !name.is_empty() {
+            if event.wd() == self.launchers
+                && name != tool.name().as_bytes()
+                && name != tool.selection_name().as_bytes()
+                && !name.is_empty()
+            {
                 continue;
             }
             if event.wd() == self.home
-                && name != tool.persistence().state.as_bytes()
+                && name
+                    != tool
+                        .persistence()
+                        .state
+                        .split('/')
+                        .next()
+                        .unwrap_or_default()
+                        .as_bytes()
                 && !tool
                     .persistence()
                     .extra_files

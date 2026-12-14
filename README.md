@@ -2,7 +2,7 @@
 
 See the [AI Agent Manager roadmap](docs/roadmap.md) for planned milestones and release gates.
 
-One Unraid plugin for root's host-native Claude Code and Codex installations. The backend and its tests are Rust. PHP provides the native Settings page, and shell scripts only enter lifecycle hooks or build packages.
+One Unraid plugin for root's host-native Claude Code, Codex, OpenCode and Pi Coding Agent installations. The backend and its tests are Rust. PHP provides the native Settings page, and shell scripts only enter lifecycle hooks or build packages.
 
 **Pilot build. Server validation is in progress.** Installation and adoption have been exercised on one Unraid 7.4.1 host. The package targets x86_64 Unraid 7.3.4 through major version 7. Unraid 8 and prerelease OS versions are excluded. Compatibility bounds aren't a claim that every accepted version has been tested.
 
@@ -11,6 +11,18 @@ One Unraid plugin for root's host-native Claude Code and Codex installations. Th
 **0.2.0 changes how releases are selected.** Existing installations keep monitoring and saving state. For each tool, open Configuration, review the channel and automatic update setting, then enable **Allow vendor downloads after review**. Replace the legacy highest verified policy with a supported channel or a pin. Fresh installations default to stable releases with automatic updates enabled.
 
 ## Adapter capabilities
+
+**0.5.0 desktop preview.** OpenCode and Pi start disabled. Use **Initialize/Adopt** for a fresh installation. The manager refuses unrelated launchers. Review existing Pi state before initialization. OpenCode uses a separate profile and needs its own sign-in.
+
+| Agent | Session evidence | Provider and extension state | Automatic recovery |
+| --- | --- | --- | --- |
+| Claude Code | Hook and project JSONL | Native settings, credentials and plugins | Eligible with Core and safe permissions |
+| Codex | Trusted hook and rollout JSONL | Native config, authentication and SQLite | Requires safe permissions, no unrestricted host execution |
+| OpenCode 2.5.1 | TUI route and SQLite session ID | Private XDG profile, plugins and active credential record | Separate root consent, original directory only |
+| Pi 1.10.0 | Extension and unique version 3 session header | Agent settings, models, auth and extensions | Separate root consent, original directory only |
+
+All four support scheduled saves, manual updates and version selection. Only Codex has daemon tracking. OpenCode and Pi can activate a release alongside an older running process. See [desktop validation](docs/desktop-validation.md) for the limits of the session tests.
+
 
 Each tool in schema 1 status includes a `capabilities` object even when runtime status is unavailable. Its booleans describe support for credential file detection, hooks, session discovery, a manual resume command, daemon detection and side-by-side activation. Check readiness and policy separately. A supported feature can be disabled, unconfigured or awaiting verification.
 For adapters without credential detection, authentication reports `unsupported`. Treat it as unverified. A session without a supported resume command returns `null` for `resume`. Claude and Codex continue returning command strings.
@@ -31,8 +43,10 @@ The Settings page and notification event name changed from AI CLI Manager to AI 
 | --- | --- | --- | --- |
 | Claude Code | `/root/.claude`, `/root/.claude.json` | `/mnt/user/appdata/claude-code` | `/root/.local/bin/claude` |
 | Codex | `/root/.codex` | `/mnt/user/appdata/codex` | `/root/.local/bin/codex` |
+| OpenCode | `/root/.opencode-managed` | `/mnt/user/appdata/opencode` | `/root/.local/bin/opencode` |
+| Pi | `/root/.pi/agent` | `/mnt/user/appdata/pi` | `/root/.local/bin/pi` |
 
-Both tools also get `/usr/local/bin` convenience links. No credentials, histories, databases, snapshots, or vendor packages belong on the flash drive. Only manager settings, migration metadata, and the manager's own package live there.
+All agents also get `/usr/local/bin` convenience links. No credentials, histories, databases, snapshots, or vendor packages belong on the flash drive. Only manager settings, migration metadata, and the manager's own package live there.
 
 ## Choosing a release
 

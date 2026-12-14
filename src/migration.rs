@@ -107,6 +107,7 @@ fn legacy_names(tool: Tool) -> &'static [&'static str] {
     match tool {
         Tool::Claude => &[".claude", ".claude.json", "bin"],
         Tool::Codex => &[".codex"],
+        Tool::Opencode | Tool::Pi => &[],
     }
 }
 fn exists(path: &std::path::Path) -> Result<bool> {
@@ -121,6 +122,9 @@ fn exists(path: &std::path::Path) -> Result<bool> {
 }
 
 fn verify_sources(environment: &Environment, tool: Tool) -> Result<bool> {
+    if matches!(tool, Tool::Opencode | Tool::Pi) {
+        return Ok(false);
+    }
     let source = environment.path(format!(
         "/boot/config/{}/{}-persist.sh",
         tool.legacy_name(),
@@ -157,6 +161,7 @@ fn verify_sources(environment: &Environment, tool: Tool) -> Result<bool> {
         return Ok(false);
     };
     let expected: &[u8] = match tool {
+        Tool::Pi | Tool::Opencode => return Ok(false),
         Tool::Claude => include_bytes!("../tests/fixtures/legacy/claude-persist.sh"),
         Tool::Codex => include_bytes!("../tests/fixtures/legacy/codex-persist.sh"),
     };
@@ -629,6 +634,9 @@ pub(crate) fn begin(
 
 fn refuse_legacy_processes(environment: &Environment, tool: Tool) -> Result<()> {
     use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
+    if matches!(tool, Tool::Opencode | Tool::Pi) {
+        return Ok(());
+    }
     let source = environment.path(format!(
         "/boot/config/{}/{}-persist.sh",
         tool.legacy_name(),

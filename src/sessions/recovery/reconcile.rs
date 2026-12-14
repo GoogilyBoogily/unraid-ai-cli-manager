@@ -17,26 +17,36 @@ fn owned(e: &Entry, row: &Value) -> bool {
         && e.owner.as_ref().is_some_and(|p| row["pid"] == p.identifier)
 }
 
-fn resume(env: &Environment, tool: Tool, id: &str, e: &Entry) -> Vec<String> {
+fn resume(env: &Environment, tool: Tool, id: &str, e: &Entry) -> Result<Vec<String>> {
+    let target = if tool == Tool::Pi {
+        if e.cwd != e.original {
+            return Err(INVALID_RECORD);
+        }
+        evidence::transcript_file(
+            &env.path("/root").join(tool.persistence().state),
+            tool,
+            id,
+            &e.original,
+        )?
+        .ok_or(INVALID_RECORD)?
+        .into_os_string()
+        .into_string()
+        .map_err(|_| INVALID_RECORD)?
+    } else {
+        id.to_owned()
+    };
     let mut args = vec![
         env.path(tool.launcher()).to_string_lossy().into_owned(),
-        match tool {
-            Tool::Claude => "--resume",
-            Tool::Codex => "resume",
-        }
-        .into(),
-        id.into(),
+        tool.resume_flag().into(),
+        target,
     ];
     if let Some(model) = &e.preferences.model {
         args.extend(["--model".into(), model.clone()]);
     }
     if let Some(effort) = &e.preferences.effort {
-        args.extend(match tool {
-            Tool::Claude => ["--effort".into(), effort.clone()],
-            Tool::Codex => ["-c".into(), format!("model_reasoning_effort={effort}")],
-        });
+        args.extend(tool.effort_args(effort).ok_or(INVALID_RECORD)?);
     }
-    args
+    Ok(args)
 }
 
 fn crash(e: &mut Entry, now: u64) {
@@ -173,7 +183,7 @@ fn claim(
         .and_then(|p| p.to_str())
         .filter(|p| evidence::label(p))
         .unwrap_or("project");
-    let mut params = json!({"argv":resume(env,tool,id,e),"cwd":cwd,"name":terminal,"labels":{"aim":terminal,"project":project},"bg":true,"keep":false,"no_notify":true});
+    let mut params = json!({"argv":resume(env,tool,id,e)?,"cwd":cwd,"name":terminal,"labels":{"aim":terminal,"project":project},"bg":true,"keep":false,"no_notify":true});
     let e = reg.data.records.get_mut(id).ok_or(INVALID_RECORD)?;
     if let Some(title) = &e.title {
         params["labels"]["title"] = json!(title);
@@ -314,6 +324,9 @@ pub(crate) fn tick(env: &Environment) -> Result<()> {
     let status = crate::operations::status(env, ToolSelection::All)?;
     for (tool, id) in candidates {
         let report = &status["tools"][tool.name()];
+        if tool.requires_root_consent() && !settings.tool(tool).allow_root_recovery {
+            continue;
+        }
         if report["accepting_sessions"] != true
             || report["session_warning"] != false
             || report["session_recovered"] != false

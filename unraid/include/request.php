@@ -20,17 +20,17 @@ function ai_manager_request(array $request, bool $authenticated, string $method,
         'herdr' => ['choice', 'confirm'],
         'test-notification' => [],
         'sessions' => ['tool', 'offset'],
-        'settings' => ['closed_session_days', 'diagnostics', 'storage_reserve_mib', 'ram_reserve_mib', 'ram_reserve_percent', 'upstream_enabled', 'release_policy', 'defer_while_active', 'save_profile', 'inherit_profile', 'tool', 'enabled', 'automatic_updates', 'backup_interval_minutes'],
+        'settings' => ['closed_session_days', 'diagnostics', 'storage_reserve_mib', 'ram_reserve_mib', 'ram_reserve_percent', 'upstream_enabled', 'release_policy', 'defer_while_active', 'allow_root_recovery', 'save_profile', 'inherit_profile', 'tool', 'enabled', 'automatic_updates', 'backup_interval_minutes'],
     ];
     if (!is_string($action) || !isset($fields[$action]) ||
         array_diff(array_keys($request), array_merge(['action', 'csrf_token'], $fields[$action]))) {
         throw new InvalidArgumentException('Unsupported request');
     }
     $tool = $request['tool'] ?? ($action === 'status' ? 'all' : null);
-    if ($tool !== null && !in_array($tool, $action === 'status' ? ['claude', 'codex', 'all'] : ['claude', 'codex'], true)) {
+    if ($tool !== null && !in_array($tool, $action === 'status' ? ['claude', 'codex', 'opencode', 'pi', 'all'] : ['claude', 'codex', 'opencode', 'pi'], true)) {
         throw new InvalidArgumentException('Invalid tool');
     }
-    foreach (['upstream_enabled', 'defer_while_active', 'enabled', 'automatic_updates', 'host_execution_opt_in'] as $field) {
+    foreach (['upstream_enabled', 'defer_while_active', 'allow_root_recovery', 'enabled', 'automatic_updates', 'host_execution_opt_in'] as $field) {
         if (array_key_exists($field, $request) && !is_bool($request[$field])) {
             throw new InvalidArgumentException('Expected a boolean');
         }
@@ -54,6 +54,9 @@ function ai_manager_request(array $request, bool $authenticated, string $method,
     $validVersion = static fn($value): bool => is_string($value) && strlen($value) <= 60 &&
         preg_match('~\A(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}\z~', $value) === 1;
     if ($action === 'settings') {
+        if (array_key_exists('allow_root_recovery', $request) && !in_array($tool, ['pi', 'opencode'], true)) {
+            throw new InvalidArgumentException('Unsupported recovery consent');
+        }
         $settings = array_intersect_key($request, array_flip($fields[$action]));
         if (array_key_exists('closed_session_days', $settings) &&
             ($tool !== null || !is_int($settings['closed_session_days']) || $settings['closed_session_days'] < 0 || $settings['closed_session_days'] > 365)) {

@@ -1,5 +1,15 @@
 # Desktop validation
 
+## 0.5.0 desktop agents
+
+Run `AGENT_ARCHIVES=/path/to/archives bash tests/agent-archives.sh` on Linux with bubblewrap, jq, Python SQLite, rsync and hc on PATH. Supply the original [OpenCode archive](https://github.com/anomalyco/opencode/releases/tag/v2.5.1) and [Pi archive](https://github.com/earendil-works/pi/releases/tag/v1.10.0) named `opencode-linux-x64.tar.gz` and `pi-linux-x64.tar.gz`. Both archive digests are pinned in `src/operations/upstream.rs`. Other versions require the official GitHub release asset digest. This provides no independent publisher signature.
+
+The isolated root lab used fixed release responses and real packages. It installed both, opened synthetic sessions through Core, checked the exact IDs and working directories reported by both native hooks, saved state while running, moved the fixture home aside and restored offline. It reopened both sessions directly through Core and verified both launchers after uninstall. The test does not exercise automatic scheduling of authenticated vendor sessions. Live updates, native update suppression, user project trust, Unraid compatibility and reboot recovery remain server gates.
+
+## 0.4.0 CI artifact
+
+[CI](https://github.com/GoogilyBoogily/unraid-ai-cli-manager/actions/runs/49186027841) passed at `fafbb09902c7a4e1ffa02ccae9d1d053451ec6db`. Package SHA256 `9ead7316b753a205e154b947ec94909aaad7f13ca1fe3820fee64b61e87481f5`. Manifest SHA256 `e168b8fcb95b22675c80b95c0da40a3573b3311ce8473f0e97224ed5ab820284`.
+
 ## 0.4.0 desktop recovery
 
 The network-isolated UID 0 lab used real Core 0.1.23 and a synthetic Rust agent. It verified interactive hook capture, shutdown intent, cached Core startup, exact resume arguments, a working directory with a space, an idle signal, no task input and no duplicate launch. A missing directory stayed missing. Remapping required confirmation. Dismissal preserved the transcript.

@@ -123,26 +123,34 @@ impl<T> Context<T> for io::Result<T> {
 pub(crate) enum Tool {
     Claude,
     Codex,
+    Opencode,
+    Pi,
 }
 
 impl Tool {
-    pub(crate) const ALL: [Self; 2] = [Self::Claude, Self::Codex];
+    pub(crate) const ALL: [Self; 4] = [Self::Claude, Self::Codex, Self::Opencode, Self::Pi];
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::Opencode => "opencode",
+            Self::Pi => "pi",
         }
     }
     pub(crate) fn legacy_name(self) -> &'static str {
         match self {
             Self::Claude => "claude-code",
             Self::Codex => "codex",
+            Self::Opencode => "opencode",
+            Self::Pi => "pi",
         }
     }
     pub(crate) fn persistent(self) -> &'static str {
         match self {
             Self::Claude => "/mnt/user/appdata/claude-code",
             Self::Codex => "/mnt/user/appdata/codex",
+            Self::Opencode => "/mnt/user/appdata/opencode",
+            Self::Pi => "/mnt/user/appdata/pi",
         }
     }
     pub(crate) fn marker(self) -> String {
@@ -160,6 +168,8 @@ impl Tool {
 pub(crate) enum ToolSelection {
     Claude,
     Codex,
+    Opencode,
+    Pi,
     All,
 }
 impl ToolSelection {
@@ -167,6 +177,8 @@ impl ToolSelection {
         match self {
             Self::Claude => vec![Tool::Claude],
             Self::Codex => vec![Tool::Codex],
+            Self::Opencode => vec![Tool::Opencode],
+            Self::Pi => vec![Tool::Pi],
             Self::All => Tool::ALL.to_vec(),
         }
     }
@@ -252,6 +264,8 @@ pub(crate) struct ToolSettings {
     pub(crate) release_policy: ReleasePolicy,
     #[serde(default)]
     pub(crate) defer_while_active: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) allow_root_recovery: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) save_profile: Option<SaveProfile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -269,6 +283,7 @@ impl Default for ToolSettings {
             upstream_enabled: false,
             release_policy: ReleasePolicy::default(),
             defer_while_active: false,
+            allow_root_recovery: false,
             save_profile: None,
             storage_path: None,
             enabled: false,
@@ -292,6 +307,10 @@ pub(crate) struct Settings {
     pub(crate) backup_interval_minutes: u16,
     pub(crate) claude: ToolSettings,
     pub(crate) codex: ToolSettings,
+    #[serde(default)]
+    pub(crate) opencode: ToolSettings,
+    #[serde(default)]
+    pub(crate) pi: ToolSettings,
 }
 fn default_retention() -> u16 {
     30
@@ -306,6 +325,8 @@ impl Default for Settings {
             backup_interval_minutes: 15,
             claude: ToolSettings::default(),
             codex: ToolSettings::default(),
+            opencode: ToolSettings::default(),
+            pi: ToolSettings::default(),
         }
     }
 }
@@ -314,12 +335,16 @@ impl Settings {
         match tool {
             Tool::Claude => &self.claude,
             Tool::Codex => &self.codex,
+            Tool::Opencode => &self.opencode,
+            Tool::Pi => &self.pi,
         }
     }
     pub(crate) fn tool_mut(&mut self, tool: Tool) -> &mut ToolSettings {
         match tool {
             Tool::Claude => &mut self.claude,
             Tool::Codex => &mut self.codex,
+            Tool::Opencode => &mut self.opencode,
+            Tool::Pi => &mut self.pi,
         }
     }
     pub(crate) fn storage_path(&self, tool: Tool) -> &str {
@@ -342,6 +367,12 @@ impl Settings {
                 crate::storage::check_overlap(self.storage_path(tool), crate::herdr::STORE)?;
             }
             let selected = self.tool(tool);
+            if selected.allow_root_recovery && !tool.requires_root_consent() {
+                return Err(ManagerError::Rejected(
+                    "invalid_settings",
+                    "unsupported recovery consent",
+                ));
+            }
             if selected.ram_reserve_percent > 100 {
                 return Err(ManagerError::Rejected(
                     "invalid_settings",
@@ -365,10 +396,14 @@ impl Settings {
                 ));
             }
         }
-        crate::storage::check_overlap(
-            self.storage_path(Tool::Claude),
-            self.storage_path(Tool::Codex),
-        )?;
+        for (index, first) in Tool::ALL.iter().enumerate() {
+            for other in &Tool::ALL[index + 1..] {
+                crate::storage::check_overlap(
+                    self.storage_path(*first),
+                    self.storage_path(*other),
+                )?;
+            }
+        }
 
         if ![5, 15, 30, 60].contains(&self.backup_interval_minutes) {
             return Err(ManagerError::Rejected(

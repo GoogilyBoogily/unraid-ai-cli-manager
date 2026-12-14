@@ -6,17 +6,27 @@ use crate::{
 };
 use crate::{domain::Context, environment::Environment};
 use std::{fs, path::Path};
+const INVALID: ManagerError =
+    ManagerError::Rejected("invalid_package", "incomplete or unsafe agent release");
 const CODEX_HELPER: &str = "/root/.local/bin/codex-code-mode-host";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Layout {
     VersionedExecutable,
     CodexStandalone,
+    OpenCode,
+    Pi,
 }
 
 impl Layout {
     pub(crate) fn version(self, selected: &Path) -> Result<String> {
         Ok(match self {
+            Layout::Pi | Layout::OpenCode => selected
+                .parent()
+                .and_then(Path::file_name)
+                .and_then(|v| v.to_str())
+                .ok_or(INVALID)?
+                .to_owned(),
             Layout::VersionedExecutable => selected
                 .file_name()
                 .and_then(|name| name.to_str())
@@ -59,6 +69,40 @@ impl Layout {
             ));
         }
         executable(binary)?;
+        if matches!(self, Self::Pi | Self::OpenCode) {
+            let name = if self == Self::Pi { "pi" } else { "opencode" };
+            let release = binary.parent().ok_or(INVALID)?;
+            if !binary.ends_with(name)
+                || self.version(binary)? != selection.version
+                || crate::operations::version_numbers(&selection.version).is_none()
+            {
+                return Err(INVALID);
+            }
+            if self == Self::Pi {
+                for asset in [
+                    "package.json",
+                    "theme/dark.json",
+                    "theme/light.json",
+                    "photon_rs_bg.wasm",
+                    "native/linux/prebuilds/linux-x64/linux-platform-x11.node",
+                ] {
+                    let path = release.join(asset);
+                    if path.canonicalize().context("missing Pi release asset")? != path
+                        || !path.is_file()
+                    {
+                        return Err(INVALID);
+                    }
+                }
+                let manifest: serde_json::Value = serde_json::from_slice(
+                    &fs::read(release.join("package.json")).context("missing Pi manifest")?,
+                )?;
+                if manifest["name"] != "@earendil-works/pi-coding-agent"
+                    || manifest["version"] != selection.version
+                {
+                    return Err(INVALID);
+                }
+            }
+        }
         if self == Layout::CodexStandalone {
             let release = binary
                 .parent()
@@ -112,7 +156,7 @@ impl Layout {
     }
     pub(crate) fn helper_launcher(self) -> Option<&'static str> {
         match self {
-            Self::VersionedExecutable => None,
+            Self::VersionedExecutable | Self::Pi | Self::OpenCode => None,
             Self::CodexStandalone => Some(CODEX_HELPER),
         }
     }
@@ -122,7 +166,7 @@ impl Layout {
         executable: &Path,
         launcher: &Path,
     ) -> Result<()> {
-        if self == Layout::VersionedExecutable {
+        if self != Layout::CodexStandalone {
             replace_link(executable, launcher)?;
         } else {
             let release =
@@ -148,6 +192,7 @@ impl Layout {
     pub(crate) fn release(self, executable: &Path) -> Result<&Path> {
         match self {
             Self::VersionedExecutable => Ok(executable),
+            Self::Pi | Self::OpenCode => executable.parent().ok_or(INVALID),
             Self::CodexStandalone => {
                 executable
                     .parent()
@@ -162,7 +207,7 @@ impl Layout {
 
     pub(crate) fn runs_selected(self, selected: &Path, executable: &Path) -> bool {
         match self {
-            Self::VersionedExecutable => selected == executable,
+            Self::VersionedExecutable | Self::Pi | Self::OpenCode => selected == executable,
             Self::CodexStandalone => self
                 .release(selected)
                 .is_ok_and(|root| executable.starts_with(root)),
@@ -193,6 +238,22 @@ pub(crate) struct Adapter {
     pub(crate) hooks: Option<SessionHooks>,
 }
 
+impl Tool {
+    pub(crate) fn resume_flag(self) -> &'static str {
+        match self {
+            Self::Claude => "--resume",
+            Self::Codex => "resume",
+            Self::Opencode | Self::Pi => "--session",
+        }
+    }
+    pub(crate) fn effort_args(self, value: &str) -> Option<[String; 2]> {
+        match self {
+            Self::Claude => Some(["--effort".into(), value.into()]),
+            Self::Codex => Some(["-c".into(), format!("model_reasoning_effort={value}")]),
+            _ => None,
+        }
+    }
+}
 impl Adapter {
     pub(crate) fn wait_for_idle(&self, user_deferred: bool) -> bool {
         !self.side_by_side || user_deferred
@@ -211,10 +272,26 @@ impl Adapter {
 }
 
 impl Tool {
+    pub(crate) fn selection_name(self) -> &'static str {
+        match self {
+            Self::Opencode => ".aim-opencode",
+            Self::Pi => ".aim-pi",
+            _ => self.name(),
+        }
+    }
+    pub(crate) fn requires_root_consent(self) -> bool {
+        matches!(self, Self::Pi | Self::Opencode)
+    }
+    pub(crate) fn wrapped(self) -> bool {
+        self.selection_name() != self.name()
+    }
+
     pub(crate) fn adapter(self) -> &'static Adapter {
         match self {
             Self::Claude => &CLAUDE,
             Self::Codex => &CODEX,
+            Self::Opencode => &OPENCODE,
+            Self::Pi => &PI,
         }
     }
 }
@@ -289,6 +366,58 @@ static CODEX: Adapter = Adapter {
     },
 };
 
+static PI: Adapter = Adapter {
+    layout: Layout::Pi,
+    releases: ".local/share/ai-cli-manager/pi/versions",
+    process_root: "/root/.local/share/ai-cli-manager/pi/versions",
+    daemon: None,
+    side_by_side: true,
+    policy: &[PolicyFile::PiExtension],
+    hooks: Some(SessionHooks {
+        file: PolicyFile::PiExtension,
+        requires_trust: false,
+        close_reasons: &["new", "resume", "fork", "quit"],
+        resume: Some("pi --session"),
+    }),
+    persistence: PersistenceSpec {
+        state: ".pi/agent",
+        credential: Some(".pi/agent/auth.json"),
+        package: ".local/share/ai-cli-manager/pi/versions",
+        exclusions: &["/tmp/", "/cache/"],
+        configuration: &[
+            ".pi/agent/auth.json",
+            ".pi/agent/settings.json",
+            ".pi/agent/models.json",
+        ],
+        extra_files: &[],
+        merge_json: &[],
+        sqlite: false,
+    },
+};
+static OPENCODE: Adapter = Adapter {
+    layout: Layout::OpenCode,
+    releases: ".local/share/ai-cli-manager/opencode/versions",
+    process_root: "/root/.local/share/ai-cli-manager/opencode/versions",
+    daemon: None,
+    side_by_side: true,
+    policy: &[PolicyFile::OpenCodePlugin],
+    hooks: Some(SessionHooks {
+        file: PolicyFile::OpenCodePlugin,
+        requires_trust: false,
+        close_reasons: &["switch"],
+        resume: Some("opencode --session"),
+    }),
+    persistence: PersistenceSpec {
+        state: ".opencode-managed",
+        credential: Some(".opencode-managed/data/opencode/opencode.db"),
+        package: ".local/share/ai-cli-manager/opencode/versions",
+        exclusions: &["/data/opencode/log/", "/cache/", "/tmp/"],
+        configuration: &[],
+        extra_files: &[],
+        merge_json: &[],
+        sqlite: true,
+    },
+};
 #[cfg(test)]
 mod tests {
     use super::*;

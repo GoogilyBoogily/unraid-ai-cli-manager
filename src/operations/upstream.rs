@@ -241,7 +241,11 @@ impl Download<'_> {
         let destination = home
             .join(Tool::Codex.adapter().releases)
             .join(format!("{version}-x86_64-unknown-linux-musl"));
-        private_directory(&destination)?;
+        self.extract(&archive, &destination)?;
+        Ok(destination.join("bin/codex"))
+    }
+    fn extract(&self, archive: &Path, destination: &Path) -> Result<()> {
+        private_directory(destination)?;
         let listing = process::run_checked(
             self.env,
             "tar",
@@ -270,7 +274,85 @@ impl Download<'_> {
             ],
             self.deadline,
         )?;
-        Ok(destination.join("bin/codex"))
+        Ok(())
+    }
+    fn github_release(&self, tool: Tool, tag: &str) -> Result<CodexRelease> {
+        #[derive(Deserialize)]
+        struct Release {
+            draft: bool,
+            prerelease: bool,
+            #[serde(flatten)]
+            metadata: CodexRelease,
+        }
+        let repo = repository(tool)?;
+        let release: Release = serde_json::from_slice(&self.metadata(&format!(
+            "https://api.github.com/repos/{repo}/releases/{tag}"
+        ))?)?;
+        if release.draft || release.prerelease {
+            return Err(INVALID);
+        }
+        Ok(release.metadata)
+    }
+    fn github(&self, tool: Tool, version: &str, home: &Path) -> Result<PathBuf> {
+        let repo = repository(tool)?;
+        let tag = format!("v{version}");
+        let release = self.github_release(tool, &format!("tags/{tag}"))?;
+        if release.tag_name != tag {
+            return Err(INVALID);
+        }
+        let name = tool.name();
+        let asset = format!("{name}-linux-x64.tar.gz");
+        let checksum = release.checksum(&asset)?;
+        let expected = pinned_digest(tool, version).unwrap_or(checksum);
+        if checksum != expected {
+            return Err(INTEGRITY);
+        }
+        let archive = home.join(asset.as_str());
+        self.checked(
+            &format!("https://github.com/{repo}/releases/download/{tag}/{asset}"),
+            &archive,
+            expected,
+            LIMIT,
+        )?;
+        let destination = home.join(tool.adapter().releases).join(version);
+        let extracted = home.join("extracted");
+        self.extract(&archive, &extracted)?;
+        let mut entries = fs::read_dir(&extracted).context("cannot inspect archive root")?;
+        let entry = entries
+            .next()
+            .ok_or(INVALID)?
+            .context("cannot inspect agent directory")?;
+        if entries.next().is_some()
+            || entry.file_name() != name
+            || entry.path().is_dir() != (tool == Tool::Pi)
+        {
+            return Err(INVALID);
+        }
+        private_directory(&home.join(tool.adapter().releases))?;
+        let source = if tool == Tool::Pi {
+            extracted.join("pi")
+        } else {
+            extracted
+        };
+        fs::rename(source, &destination).context("cannot stage agent release")?;
+        Ok(destination.join(name))
+    }
+}
+pub(super) fn pinned_digest(tool: Tool, version: &str) -> Option<&'static str> {
+    Some(match (tool, version) {
+        (Tool::Pi, "1.10.0") => "9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82",
+        (Tool::Opencode, "2.5.1") => {
+            "44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def"
+        }
+        _ => return None,
+    })
+}
+
+fn repository(tool: Tool) -> Result<&'static str> {
+    match tool {
+        Tool::Pi => Ok("earendil-works/pi"),
+        Tool::Opencode => Ok("anomalyco/opencode"),
+        _ => Err(INVALID),
     }
 }
 
@@ -322,6 +404,12 @@ pub(super) fn resolve(
             ));
         }
         _ => match tool {
+            Tool::Opencode | Tool::Pi => download
+                .github_release(tool, "latest")?
+                .tag_name
+                .strip_prefix('v')
+                .ok_or(INVALID)?
+                .to_owned(),
             Tool::Claude => {
                 let channel = if *policy == ReleasePolicy::LatestStable {
                     "stable"
@@ -364,8 +452,10 @@ pub(super) fn stage(
     let binary = match tool {
         Tool::Claude => download.claude(version, home)?,
         Tool::Codex => download.codex(version, home)?,
+        Tool::Pi | Tool::Opencode => download.github(tool, version, home)?,
     };
-    symlink(binary, home.join(".local/bin").join(tool.name())).context("cannot stage launcher")
+    symlink(binary, home.join(".local/bin").join(tool.selection_name()))
+        .context("cannot stage launcher")
 }
 
 pub(super) fn capacity(env: &Environment, tool: Tool) -> Result<()> {

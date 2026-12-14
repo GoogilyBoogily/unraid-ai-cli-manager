@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0 — OpenCode and Pi
+
+- Add optional OpenCode and Pi Coding Agent installations, state saves, update channels, terminal authentication guidance and exact session checks.
+- Require separate consent before Herdr can resume either agent as root. Existing agent settings remain in effect.
+
 ## 0.4.0 — Session recovery
 
 - Track interactive sessions in private per-agent journals. With Core enabled, automatically attempt exact recovery of eligible interrupted sessions. Keep uncertain sessions for review.

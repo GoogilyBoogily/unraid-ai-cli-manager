@@ -176,11 +176,11 @@ impl Updates {
                 continue;
             }
             let (directory, name) = match (tool, daemon) {
-                (Tool::Claude, false) => (
+                (Tool::Claude | Tool::Pi | Tool::Opencode, false) => (
                     env.path("/root").join(tool.adapter().releases),
                     version.clone(),
                 ),
-                (Tool::Claude, true) => return Err(STALE),
+                (Tool::Claude | Tool::Pi | Tool::Opencode, true) => return Err(STALE),
                 (Tool::Codex, _) => {
                     let base = if *daemon {
                         env.path("/root/.codex/packages/app-server-daemon")

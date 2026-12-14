@@ -73,9 +73,19 @@ fn quick_check(connection: &Connection) -> Result<()> {
 }
 
 pub(crate) fn validate_database(path: &Path) -> Result<()> {
+    quick_check(&readonly(path, true)?)
+}
+
+pub(crate) fn readonly(path: &Path, saved: bool) -> Result<Connection> {
+    if !saved {
+        return Ok(Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?);
+    }
     let snapshot = std::fs::File::open(path).context("cannot open saved database")?;
     let uri = format!("file:/proc/self/fd/{}?immutable=1", snapshot.as_raw_fd());
-    quick_check(&Connection::open_with_flags(
+    Ok(Connection::open_with_flags(
         uri,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
     )?)

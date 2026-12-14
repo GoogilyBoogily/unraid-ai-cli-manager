@@ -125,7 +125,7 @@ fn tool_status(
     }
     let entries: &[&str] = match tool {
         Tool::Claude => &["2.1.332", "2.1.346"],
-        Tool::Codex => &[],
+        Tool::Codex | Tool::Pi | Tool::Opencode => &[],
     };
     let approved = installed.as_deref().is_some_and(|v| entries.contains(&v));
     let configured_version = match &setting.release_policy {
@@ -194,7 +194,11 @@ fn tool_status(
             if !found {
                 daemon_versions.push("unknown".to_owned());
             }
-        } else if let Ok(selected) = environment.path(tool.launcher()).canonicalize() {
+        } else if let Ok(selected) = environment
+            .path(tool.launcher())
+            .with_file_name(tool.selection_name())
+            .canonicalize()
+        {
             let version = tool
                 .adapter()
                 .layout
@@ -240,6 +244,31 @@ fn tool_status(
         .map(|file| environment.path("/root").join(file).metadata())
     {
         None => "unsupported",
+        Some(Ok(meta)) if tool.wrapped() && meta.is_file() => {
+            let root = environment.path("/root").join(tool.persistence().state);
+            let present: Result<bool> = (|| {
+                if tool == Tool::Opencode {
+                    return Ok(tools::opencode_database(&root, false)?.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM credential WHERE active=1)",
+                        [],
+                        |row| row.get(0),
+                    )?);
+                }
+                let path = root.join("auth.json");
+                if path.is_symlink() {
+                    return Ok(false);
+                }
+                let value: serde_json::Value = serde_json::from_slice(
+                    &configuration::read_optional(&path)?.unwrap_or_default(),
+                )?;
+                Ok(value.as_object().is_some_and(|object| !object.is_empty()))
+            })();
+            match present {
+                Ok(true) => "file_present",
+                Ok(false) => "missing_or_external",
+                Err(_) => "unknown",
+            }
+        }
         Some(result) => match result {
             Ok(metadata) if metadata.is_file() && metadata.len() > 0 => "file_present",
             Ok(_) => "invalid",
@@ -289,6 +318,7 @@ fn tool_status(
         .path(format!("/run/ai-cli-manager/{}-session-error", tool.name()))
         .exists();
     let mut report = json!({
+        "root_recovery_consent_required":tool.requires_root_consent() && !setting.allow_root_recovery,
         "session_recovered":environment.path(format!("/run/ai-cli-manager/{}-index-recovered",tool.name())).exists(),
         "session_warning":session_warning || environment.path(format!("/run/ai-cli-manager/{}-index-invalid",tool.name())).exists(),
         "readiness":readiness,"operational":operational,"operation":operation,
@@ -296,6 +326,7 @@ fn tool_status(
         "accepting_sessions":accepting_sessions,"vendor_approved":approved,
         "settings":setting,"hook_health":hook_health,"monitor":monitor[tool.name()],
         "restart_required":restart_required,
+        "release_integrity":installed.as_deref().filter(|_|tool.wrapped()).map(|version|if upstream::pinned_digest(tool,version).is_some(){"pinned"}else{"github_digest"}),
         "restart_reasons":{"policy":policy_restart,"cli":running_previous,"daemon":daemon_restart},
         "updates":cached["updates"],"versions":{"running":running_versions,"installed":installed,"cached":cached["version"],"staged_daemon":staged,"daemon":daemon_versions},
         "approved_versions":entries,"upstream_review_required":setting.initialized && !setting.upstream_enabled,

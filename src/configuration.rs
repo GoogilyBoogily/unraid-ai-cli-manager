@@ -23,6 +23,8 @@ pub(crate) fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub(crate) enum PolicyFile {
+    PiExtension,
+    OpenCodePlugin,
     ClaudeSettings,
     CodexConfiguration,
     CodexHooks,
@@ -32,8 +34,19 @@ pub(crate) enum PolicyFile {
     DaemonSettings,
 }
 impl PolicyFile {
+    pub(crate) fn extension(self) -> Option<&'static [u8]> {
+        match self {
+            Self::PiExtension => Some(include_bytes!("hooks/pi.ts")),
+            Self::OpenCodePlugin => Some(include_bytes!("hooks/opencode.ts")),
+            _ => None,
+        }
+    }
     pub(crate) fn path(self, environment: &Environment) -> PathBuf {
         environment.path(match self {
+            Self::PiExtension => "/root/.pi/agent/extensions/ai-cli-manager.ts",
+            Self::OpenCodePlugin => {
+                "/root/.opencode-managed/config/opencode/plugins/ai-cli-manager/tui.ts"
+            }
             Self::ClaudeSettings => "/root/.claude/settings.json",
             Self::CodexHooks => "/root/.codex/hooks.json",
             Self::CodexConfiguration => "/root/.codex/config.toml",
@@ -127,6 +140,12 @@ pub(crate) fn plan_policy(
     let mut changes = Vec::new();
     for file in files {
         let path = file.path(environment);
+        if file.extension().is_some() && path.ancestors().any(Path::is_symlink) {
+            return Err(ManagerError::Rejected(
+                "unsafe_path",
+                "extension path contains a symlink",
+            ));
+        }
         if matches!(file, PolicyFile::DaemonSettings) && path.parent().is_some_and(Path::is_symlink)
         {
             return Err(ManagerError::Rejected(
@@ -152,6 +171,16 @@ pub(crate) fn plan_policy(
         }
         let before = read_optional(&path)?;
         let after = match file {
+            PolicyFile::OpenCodePlugin | PolicyFile::PiExtension => {
+                let content = file.extension().expect("extension policy");
+                if before.as_deref().is_some_and(|v| v != content) {
+                    return Err(ManagerError::Rejected(
+                        "policy_conflict",
+                        "manager extension conflicts with an existing file",
+                    ));
+                }
+                content.to_vec()
+            }
             PolicyFile::DaemonSettings => disable_daemon_updates(before.as_deref())?,
             PolicyFile::ClaudeSettings | PolicyFile::CodexHooks => {
                 let mut document: Value = match &before {
@@ -244,7 +273,11 @@ pub(crate) fn apply_policy(environment: &Environment, changes: &[PolicyChange]) 
             ));
         }
         if change.before.as_deref() != Some(&change.after) {
-            write_bytes(&path, &change.after)?;
+            if change.file.extension().is_some() && change.after.is_empty() {
+                fs::remove_file(&path).context("cannot remove owned agent extension")?;
+            } else {
+                write_bytes(&path, &change.after)?;
+            }
         }
     }
     Ok(())
@@ -260,7 +293,12 @@ pub(crate) fn rollback_policy(environment: &Environment, changes: &[PolicyChange
             continue;
         }
         let _lock = daemon_lock(environment, std::slice::from_ref(change))?;
-        if current.as_deref() != Some(change.after.as_slice()) || read_optional(&path)? != current {
+        let expected = if change.file.extension().is_some() && change.after.is_empty() {
+            None
+        } else {
+            Some(change.after.as_slice())
+        };
+        if current.as_deref() != expected || read_optional(&path)? != current {
             return Err(ManagerError::Rejected(
                 "policy_conflict",
                 "policy rollback would overwrite concurrent configuration edits",
@@ -286,6 +324,7 @@ pub(crate) struct SettingsChange {
     upstream_enabled: Option<bool>,
     release_policy: Option<crate::domain::ReleasePolicy>,
     defer_while_active: Option<bool>,
+    allow_root_recovery: Option<bool>,
     save_profile: Option<crate::domain::SaveProfile>,
     inherit_profile: Option<bool>,
     pub(crate) tool: Option<Tool>,
@@ -368,6 +407,15 @@ pub(crate) fn save_settings(environment: &Environment, change: SettingsChange) -
         if let Some(policy) = change.release_policy {
             selected.release_policy = policy;
         }
+        if let Some(consent) = change.allow_root_recovery {
+            if !tool.requires_root_consent() {
+                return Err(ManagerError::Rejected(
+                    "invalid_settings",
+                    "unsupported recovery consent",
+                ));
+            }
+            selected.allow_root_recovery = consent;
+        }
         if let Some(defer) = change.defer_while_active {
             selected.defer_while_active = defer;
         }
@@ -385,6 +433,7 @@ pub(crate) fn save_settings(environment: &Environment, change: SettingsChange) -
         || change.upstream_enabled.is_some()
         || change.release_policy.is_some()
         || change.defer_while_active.is_some()
+        || change.allow_root_recovery.is_some()
     {
         return Err(ManagerError::Rejected(
             "invalid_settings",

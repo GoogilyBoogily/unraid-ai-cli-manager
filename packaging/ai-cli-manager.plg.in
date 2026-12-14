@@ -6,6 +6,7 @@
  launch="Settings/CommandLineTools" icon="terminal">
 <CHANGES>
 ### @VERSION@
+OpenCode and Pi Coding Agent are optional. Automatic recovery for either requires explicit root consent.
 Optional Herdr Core 0.1.23 runs in RAM. Leave it disabled on production until lifecycle testing passes. Eligible interrupted sessions can resume automatically. Review recovery settings before use.
 AI Agent Manager replaces the AI CLI Manager display name. Existing configuration, storage and command names stay the same.
 Existing installations keep saving state. Review the channel and automatic update setting for each agent before enabling vendor downloads. Fresh installations use stable releases. Program rollback preserves user state.

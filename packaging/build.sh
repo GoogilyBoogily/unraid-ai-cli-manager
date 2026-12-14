@@ -30,7 +30,7 @@ mkdir -p "$stage/install"
 cat > "$stage/install/slack-desc" <<'DESCRIPTION'
 ai-cli-manager: AI Agent Manager
 ai-cli-manager:
-ai-cli-manager: Root-native Claude Code and Codex persistence for Unraid.
+ai-cli-manager: Root-native coding agent persistence for Unraid.
 ai-cli-manager: Explicit initialization, immutable generations, and tracked jobs.
 ai-cli-manager: No vendor CLIs are bundled.
 DESCRIPTION

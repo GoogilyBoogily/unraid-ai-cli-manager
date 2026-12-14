@@ -357,3 +357,42 @@ fn core_only_accepts_confirmed_enable_and_disable() {
         }
     }
 }
+
+#[test]
+fn new_agent_recovery_consent_is_explicit_and_scoped() {
+    for tool in ["opencode", "pi"] {
+        let update = validate(
+            json!({"action":"update","tool":tool,"csrf_token":"expected"}),
+            true,
+            "POST",
+            "expected",
+        );
+        assert_eq!(
+            update["arguments"],
+            json!(["update", "--tool", tool, "--json"])
+        );
+        let result = validate(
+            json!({"action":"settings","tool":tool,"allow_root_recovery":true,"csrf_token":"expected"}),
+            true,
+            "POST",
+            "expected",
+        );
+        let settings: Value = serde_json::from_str(result["stdin"].as_str().unwrap()).unwrap();
+        assert_eq!(settings["allow_root_recovery"], true);
+    }
+    for (tool, value) in [
+        ("pi", json!("yes")),
+        ("codex", json!(true)),
+        ("claude", json!(true)),
+    ] {
+        assert_eq!(
+            validate(
+                json!({"action":"settings","tool":tool,"allow_root_recovery":value,"csrf_token":"expected"}),
+                true,
+                "POST",
+                "expected"
+            )["rejected"],
+            true
+        );
+    }
+}

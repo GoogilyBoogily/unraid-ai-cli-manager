@@ -116,6 +116,13 @@ fn preserve_live(environment: &Environment, tool: Tool, held: &Path) -> Result<V
         environment.path(tool.launcher()),
         environment.path(format!("/usr/local/bin/{}", tool.name())),
     ];
+    if tool.wrapped() {
+        paths.push(
+            environment
+                .path(tool.launcher())
+                .with_file_name(tool.selection_name()),
+        );
+    }
     if let Some(helper) = tool.adapter().layout.helper_launcher() {
         paths.push(environment.path(helper));
     }

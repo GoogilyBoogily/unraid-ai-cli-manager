@@ -909,6 +909,12 @@ fn check_restore_destination(
 ) -> Result<()> {
     let live = environment.path("/root").join(tool.persistence().state);
     let spec = tool.persistence();
+    if tool.wrapped() && live.parent().is_some_and(Path::is_symlink) {
+        return Err(ManagerError::Rejected(
+            "unsafe_path",
+            "linked agent state parent",
+        ));
+    }
     let mut conflict = tools::entry_exists(&environment.path(tool.launcher()))?;
     if tools::entry_exists(&live)? {
         if !fs::symlink_metadata(&live)

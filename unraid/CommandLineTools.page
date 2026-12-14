@@ -65,7 +65,7 @@ Icon="terminal"
 <div role="alert" data-refresh-error></div>
 <div id="manager-message" role="status" aria-live="polite"></div>
 <div class="aim-tools">
-<?php foreach (['claude' => 'Claude Code', 'codex' => 'Codex'] as $tool => $title): ?>
+<?php foreach (['claude' => 'Claude Code', 'codex' => 'Codex', 'opencode' => 'OpenCode', 'pi' => 'Pi Coding Agent'] as $tool => $title): ?>
 <fieldset data-tool="<?=$tool?>">
 <legend><?=$title?></legend>
 <div data-panel="Configuration" hidden>
@@ -78,7 +78,10 @@ Icon="terminal"
 <option value="verified_only" disabled>Legacy policy · choose a channel</option>
 <option value="pin">Pin a version…</option>
 </select></label>
-<?php if ($tool === 'claude'): ?>
+<?php if (in_array($tool, ['pi', 'opencode'], true)): ?>
+<label><input type="checkbox" data-setting="allow_root_recovery"> Allow Herdr to resume interrupted sessions as root. Trusted extensions can run at startup.</label>
+<?php endif; ?>
+<?php if ($tool !== 'codex'): ?>
 <label><input type="checkbox" data-setting="defer_while_active"> Wait for active sessions before updating</label>
 <?php else: ?>
 <p>Codex updates wait for CLI sessions. The running daemon stays on its existing version.</p>
@@ -107,7 +110,7 @@ Icon="terminal"
 <details data-technical>
 <summary>Technical details</summary>
 <dl data-status></dl>
-<p>Authenticate in an Unraid root terminal: <code><?=$tool === 'claude' ? 'claude' : 'codex login'?></code>. Keep tokens out of this page.</p>
+<p>Authenticate in an Unraid root terminal: <code><?=['claude'=>'claude','codex'=>'codex login','opencode'=>'opencode auth login','pi'=>'pi auth login &lt;provider&gt;'][$tool]?></code>. Keep tokens out of this page.</p>
 </details>
 <details data-sessions>
 <summary>Session metadata</summary>

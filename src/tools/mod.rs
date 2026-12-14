@@ -77,7 +77,11 @@ pub(crate) fn probe_version(
         || !std::str::from_utf8(&output.stdout)
             .map_err(|_| ManagerError::Rejected("invalid_package", "version output is not UTF-8"))?
             .split_whitespace()
-            .any(|part| part == selection.version)
+            .any(|part| {
+                part == selection.version
+                    || (selection.relative_executable.ends_with("opencode")
+                        && part.strip_prefix('v') == Some(selection.version.as_str()))
+            })
     {
         return Err(ManagerError::Rejected(
             "invalid_package",
@@ -98,7 +102,61 @@ pub(crate) fn entry_exists(path: &Path) -> Result<bool> {
     }
 }
 
+pub(crate) fn opencode_database(root: &Path, saved: bool) -> Result<rusqlite::Connection> {
+    let path = root.join("data/opencode/opencode.db");
+    if root.is_symlink()
+        || root.join("data").is_symlink()
+        || root.join("data/opencode").is_symlink()
+        || path.is_symlink()
+        || !path.is_file()
+    {
+        return Err(ManagerError::Rejected(
+            "unsafe_path",
+            "invalid OpenCode database",
+        ));
+    }
+    crate::sqlite::readonly(&path, saved)
+}
+fn launcher_script(environment: &Environment, tool: Tool) -> Option<String> {
+    let command = match tool {
+        Tool::Pi => {
+            r#"export PI_SKIP_VERSION_CHECK=1 PI_CODING_AGENT_DIR="$HOME/.pi/agent"
+exec "$HOME/.local/bin/.aim-pi" "$@""#
+        }
+        Tool::Opencode => {
+            r#"base="$HOME/.opencode-managed"
+export XDG_CONFIG_HOME="$base/config" XDG_STATE_HOME="$base/state"
+export XDG_DATA_HOME="$base/data" XDG_CACHE_HOME="$base/cache" OPENCODE_DISABLE_AUTOUPDATE=1
+exec "$HOME/.local/bin/.aim-opencode" --standalone "$@""#
+        }
+        _ => return None,
+    };
+    let home = environment
+        .path("/root")
+        .to_string_lossy()
+        .replace('\'', "'\\''");
+    Some(format!("#!/bin/sh\nexport HOME='{home}'\n{command}\n"))
+}
+
+fn check_launcher(path: &Path, script: &str) -> Result<()> {
+    let meta = path.symlink_metadata().context("missing agent launcher")?;
+    if !meta.is_file()
+        || meta.len() != script.len() as u64
+        || meta.mode() & 0o7777 != 0o700
+        || fs::read(path).context("cannot verify launcher")? != script.as_bytes()
+    {
+        return Err(ManagerError::Rejected(
+            "invalid_package",
+            "expected an unmodified manager launcher",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn inspect_live(environment: &Environment, tool: Tool) -> Result<PackageSelection> {
+    if let Some(script) = launcher_script(environment, tool) {
+        check_launcher(&environment.path(tool.launcher()), &script)?;
+    }
     inspect_root(&environment.path("/root"), tool)
 }
 
@@ -113,9 +171,17 @@ pub(crate) fn inspect_root(root: &Path, tool: Tool) -> Result<PackageSelection> 
             "live source must be a real RAM directory",
         ));
     }
+    if tool.wrapped()
+        && live
+            .ancestors()
+            .take_while(|p| *p != root)
+            .any(Path::is_symlink)
+    {
+        return Err(ManagerError::Rejected("unsafe_path", "linked agent state"));
+    }
     let selected = root
         .join(".local/bin")
-        .join(tool.name())
+        .join(tool.selection_name())
         .canonicalize()
         .context("tool launcher is missing or broken")?;
     let relative_executable = selected
@@ -728,13 +794,52 @@ pub(crate) fn install_launchers(
     let executable = environment
         .path("/root")
         .join(&selection.relative_executable);
+    if let Some(script) = launcher_script(environment, tool) {
+        let convenient = environment.path(format!("/usr/local/bin/{}", tool.name()));
+        if entry_exists(&convenient)? && fs::read_link(&convenient).ok().as_ref() != Some(&launcher)
+        {
+            return Err(ManagerError::Rejected(
+                "needs_attention",
+                "existing agent launcher is not managed",
+            ));
+        }
+        let selector = launcher.with_file_name(tool.selection_name());
+        if entry_exists(&selector)? && !selector.is_symlink() {
+            return Err(ManagerError::Rejected(
+                "needs_attention",
+                "existing agent selection is not managed",
+            ));
+        }
+        if entry_exists(&launcher)? {
+            check_launcher(&launcher, &script)?
+        } else {
+            use std::io::Write;
+            let mut staged =
+                tempfile::NamedTempFile::new_in(launcher.parent().expect("launcher directory"))
+                    .context("cannot stage launcher")?;
+            staged
+                .write_all(script.as_bytes())
+                .context("cannot write launcher")?;
+            staged
+                .as_file()
+                .set_permissions(fs::Permissions::from_mode(0o700))
+                .context("cannot protect launcher")?;
+            staged
+                .persist_noclobber(&launcher)
+                .map_err(|e| ManagerError::Io {
+                    context: "cannot install launcher",
+                    source: e.error,
+                })?;
+        }
+    }
     replace_link(
         &launcher,
         &environment.path(format!("/usr/local/bin/{}", tool.name())),
     )?;
+    let selector = launcher.with_file_name(tool.selection_name());
     tool.adapter()
         .layout
-        .activate(environment, &executable, &launcher)?;
+        .activate(environment, &executable, &selector)?;
     if inspect_live(environment, tool)? != *selection {
         return Err(ManagerError::Rejected(
             "selection_changed",

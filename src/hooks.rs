@@ -59,17 +59,23 @@ pub(crate) fn health(environment: &Environment, tool: Tool) -> Result<&'static s
     let Some(bytes) = read_optional(&hooks.file.path(environment))? else {
         return Ok("Missing");
     };
-    let document: Value = serde_json::from_slice(&bytes)?;
-    if document["disableAllHooks"] == true {
-        return Ok("Unsupported");
-    }
-    let owned = group(tool);
-    if !EVENTS.iter().all(|event| {
-        document["hooks"][event]
-            .as_array()
-            .is_some_and(|groups| groups.contains(&owned))
-    }) {
-        return Ok("Missing");
+    if let Some(expected) = hooks.file.extension() {
+        if bytes != expected {
+            return Ok("Conflict");
+        }
+    } else {
+        let document: Value = serde_json::from_slice(&bytes)?;
+        if document["disableAllHooks"] == true {
+            return Ok("Unsupported");
+        }
+        let owned = group(tool);
+        if !EVENTS.iter().all(|event| {
+            document["hooks"][event]
+                .as_array()
+                .is_some_and(|groups| groups.contains(&owned))
+        }) {
+            return Ok("Missing");
+        }
     }
     if environment
         .path(format!("/run/ai-cli-manager/{}.seen", tool.name()))
@@ -110,6 +116,16 @@ pub(crate) fn removal(
             "unsafe_path",
             "cannot edit linked hook configuration",
         ));
+    }
+    if let Some(expected) = policy_file.extension() {
+        if file.ancestors().any(std::path::Path::is_symlink) || before != expected {
+            return Ok(None);
+        }
+        return Ok(Some(crate::configuration::PolicyChange::hooks(
+            policy_file,
+            before,
+            Vec::new(),
+        )));
     }
     let mut document: Value = serde_json::from_slice(&before)?;
     let mut changed = false;

@@ -323,7 +323,9 @@ pub(crate) fn decide(
             entry.intent = Intent::Dismissed;
             entry.since = timestamp()?;
         }
-        (Decision::Remap, Some(cwd)) if entry.intent == Intent::Pending && valid(id, &cwd) => {
+        (Decision::Remap, Some(cwd))
+            if !tool.wrapped() && entry.intent == Intent::Pending && valid(id, &cwd) =>
+        {
             let (inode, mount) = evidence::project(env, &cwd)?.ok_or(INVALID_RECORD)?;
             entry.inode = inode;
             entry.mount = mount;
