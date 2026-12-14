@@ -18,7 +18,7 @@ function ai_manager_request(array $request, bool $authenticated, string $method,
         'initialize' => ['tool', 'host_execution_opt_in'],
         'backup' => ['tool'], 'restore' => ['tool'], 'update' => ['tool'],
         'herdr' => ['choice', 'confirm'],
-        'test-notification' => [], 'providers' => ['payload'],
+        'test-notification' => [], 'providers' => ['payload'], 'skillshare' => ['payload'],
         'sessions' => ['tool', 'offset'],
         'settings' => ['closed_session_days', 'diagnostics', 'storage_reserve_mib', 'ram_reserve_mib', 'ram_reserve_percent', 'upstream_enabled', 'release_policy', 'defer_while_active', 'allow_root_recovery', 'encrypt_credentials', 'save_profile', 'inherit_profile', 'tool', 'enabled', 'automatic_updates', 'backup_interval_minutes'],
     ];
@@ -34,6 +34,15 @@ function ai_manager_request(array $request, bool $authenticated, string $method,
         if (array_key_exists($field, $request) && !is_bool($request[$field])) {
             throw new InvalidArgumentException('Expected a boolean');
         }
+    }
+    if ($action === 'skillshare') {
+        $payload = $request['payload'] ?? null;
+        if (!is_array($payload) || ($payload['confirm'] ?? null) !== true ||
+            !in_array($payload['tool'] ?? null, ['claude','codex','opencode','pi'], true) ||
+            !in_array($payload['action'] ?? null, ['install','trust','disable','sync','approve','adopt','reapply','relinquish','rollback'], true)) {
+            throw new InvalidArgumentException('Confirm a supported Skillshare operation');
+        }
+        return ['arguments' => ['skillshare'], 'stdin' => json_encode($payload, JSON_THROW_ON_ERROR)];
     }
     if ($action === 'providers') {
         $payload = $request['payload'] ?? null;

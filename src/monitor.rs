@@ -89,6 +89,12 @@ pub(crate) fn wait_stopped(environment: &Environment, deadline: Instant) -> Resu
 pub(crate) fn watchdog(environment: &Environment) -> Result<Value> {
     let result = ensure_running(environment);
     let mut retries = json!({});
+    if !stopped(environment)
+        && let Err(error) = crate::skillshare::watchdog(environment)
+        && error.code() != "busy"
+    {
+        retries["skillshare"] = json!(error.code());
+    }
     if let Err(error) = crate::herdr::watchdog(environment) {
         retries["herdr"] = json!(error.code());
     }
@@ -522,6 +528,12 @@ pub(crate) fn run(environment: &Environment) -> Result<Value> {
         crate::process::reap()?;
         if Instant::now() >= refresh {
             settings = environment.settings()?;
+            if Tool::ALL
+                .iter()
+                .any(|tool| settings.tool(*tool).skillshare.is_some())
+            {
+                let _ = crate::skillshare::watchdog(environment);
+            }
             if settings.herdr_enabled {
                 let _ = crate::herdr::watchdog(environment);
             }

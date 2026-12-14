@@ -113,6 +113,7 @@
     try {
       const status = await request({action: 'status', tool: 'all'});
       if (submitting) return;
+      renderSkillshare(status.tools);
       const core = status.herdr;
       if (core) {
         const state = core.busy ? 'Working' : core.ready ? 'Ready' : core.enabled ? 'Waiting' : 'Disabled';
@@ -333,6 +334,78 @@
       else panel.querySelector('[data-rows]').replaceChildren();
     });
     panel.querySelector('[data-page]').addEventListener('click', () => sessions(panel, 0));
+  });
+  function renderSkillshare(tools) {
+    root.querySelectorAll('[data-skillshare]').forEach(panel => {
+      const agent = tools[panel.dataset.skillshare];
+      const config = agent?.settings?.skillshare;
+      const sync = agent?.skillshare || {};
+      const conflicts = sync.conflicts || [];
+      panel.dataset.revision = sync.revision || '';
+      if (!panel.dataset.edited) {
+        panel.querySelector('[data-source]').value = config?.path || '';
+        panel.querySelector('[data-identity]').value = config?.identity || '';
+        panel.querySelector('[data-strict]').checked = Boolean(config?.strict);
+        panel.querySelector('[data-manual]').checked = Boolean(config?.manual);
+      }
+      panel.querySelector('[data-sync-state]').textContent = [
+        config ? 'Enabled · ' + config.path : 'Disabled',
+        'CLI ' + (sync.version || 'target ' + sync.target),
+        sync.busy ? 'Working' : sync.error || (sync.checked ? 'Checked ' + new Date(sync.checked * 1000).toLocaleString() : ''),
+        sync.paused ? 'Review required after rollback or adoption' : ''
+      ].filter(Boolean).join(' · ');
+      panel.querySelector('[data-review]').textContent = [
+        conflicts.length ? 'Local changes — ' + conflicts.join(', ') : '',
+        sync.changes?.length ? 'Source changes — ' + sync.changes.join(', ') : '',
+        sync.pending || conflicts.length ? 'Review ID — ' + panel.dataset.revision : ''
+      ].filter(Boolean).join('\n');
+      panel.querySelectorAll('[data-sync]').forEach(button => {
+        const action = button.dataset.sync;
+        const resolution = ['adopt','reapply','relinquish'].includes(action);
+        if (resolution || action === 'approve') {
+          button.hidden = !sync.revision || (resolution ? !conflicts.length : !sync.pending);
+        }
+        button.disabled = sync.busy || !agent?.settings ||
+          (action !== 'install' && action !== 'trust' && !config) ||
+          (action === 'rollback' && !sync.rollback);
+      });
+    });
+  }
+  root.querySelectorAll('[data-skillshare]').forEach(panel => {
+    panel.addEventListener('input', () => { panel.dataset.edited = 'yes'; });
+    panel.addEventListener('click', async event => {
+      const button = event.target.closest('[data-sync]');
+      if (!button || submitting) return;
+      const action = button.dataset.sync;
+      const payload = {tool: panel.dataset.skillshare, action, confirm: true};
+      const prompts = {
+        install: 'Download and verify the shared Skillshare CLI?',
+        disable: 'Stop synchronization and keep local files?',
+        approve: 'Apply this reviewed revision, including any removals?',
+        adopt: 'Keep all local edits as the new baseline and pause automatic changes?',
+        reapply: 'Replace local conflicts with this revision? The prior files remain available for rollback.',
+        relinquish: 'Keep all conflicting files local and exclude them from future sync and rollback?',
+        rollback: 'Restore the previous managed files and require review of future changes?'
+      };
+      if (action === 'trust') {
+        payload.source = {path: panel.querySelector('[data-source]').value.trim(),
+          identity: panel.querySelector('[data-identity]').value.trim(),
+          strict: panel.querySelector('[data-strict]').checked,
+          manual: panel.querySelector('[data-manual]').checked};
+        prompts.trust = 'Trust ' + payload.source.identity + ' at ' + payload.source.path + ' for ' + payload.tool +
+          (payload.source.strict ? ' with review before changes?' : ' and apply trusted changes immediately?');
+      }
+      if (['approve','adopt','reapply','relinquish'].includes(action)) payload.revision = panel.dataset.revision;
+      if (prompts[action] && !window.confirm(prompts[action])) return;
+      submitting++;
+      button.disabled = true;
+      try {
+        await request({action: 'skillshare', payload});
+        if (action === 'trust' || action === 'disable') delete panel.dataset.edited;
+        message.textContent = 'Skillshare job started.';
+      } catch (error) { message.textContent = error.message; }
+      finally { await finishSubmission(button); }
+    });
   });
   const providerField = name => document.getElementById('aim-' + name);
   const providerResult = providerField('result');

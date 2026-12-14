@@ -485,6 +485,19 @@ pub(super) fn capacity(env: &Environment, tool: Tool) -> Result<()> {
             "save space and persistent reserve take priority over updates",
         ));
     }
+    let staging = if tool == Tool::Codex {
+        2 * LIMIT + COSIGN_SIZE
+    } else {
+        LIMIT
+    };
+    check_memory(env, reserve, staging)
+}
+
+pub(crate) fn check_memory(
+    env: &Environment,
+    reserve: &crate::domain::ToolSettings,
+    staging: u64,
+) -> Result<()> {
     let memory =
         fs::read_to_string(env.path("/proc/meminfo")).context("cannot check RAM reserve")?;
     let kib = |field: &str| -> Result<u64> {
@@ -501,11 +514,6 @@ pub(super) fn capacity(env: &Environment, tool: Tool) -> Result<()> {
     };
     let minimum = (u64::from(reserve.ram_reserve_mib) << 20)
         .max(kib("MemTotal:")? / 100 * u64::from(reserve.ram_reserve_percent));
-    let staging = if tool == Tool::Codex {
-        2 * LIMIT + COSIGN_SIZE
-    } else {
-        LIMIT
-    };
     if kib("MemAvailable:")? < minimum.saturating_add(staging) {
         return Err(ManagerError::Rejected(
             "insufficient_memory",

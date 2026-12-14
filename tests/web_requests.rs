@@ -408,3 +408,24 @@ fn provider_keys_require_csrf_and_travel_only_on_stdin() {
     assert_eq!(result["arguments"], json!(["providers"]));
     assert!(result["stdin"].as_str().unwrap().contains("synthetic"));
 }
+
+#[test]
+fn skillshare_requires_authenticated_confirmed_requests_and_fixed_arguments() {
+    let mut body = json!({"action":"skillshare","payload":{"action":"sync","tool":"claude","confirm":true},"csrf_token":"expected"});
+    assert_eq!(
+        validate(body.clone(), true, "POST", "wrong")["rejected"],
+        true
+    );
+    assert_eq!(
+        validate(body.clone(), true, "POST", "expected")["arguments"],
+        json!(["skillshare"])
+    );
+    body["payload"]["confirm"] = false.into();
+    assert_eq!(
+        validate(body.clone(), true, "POST", "expected")["rejected"],
+        true
+    );
+    body["payload"]["confirm"] = true.into();
+    body["payload"]["action"] = "automatic".into();
+    assert_eq!(validate(body, true, "POST", "expected")["rejected"], true);
+}

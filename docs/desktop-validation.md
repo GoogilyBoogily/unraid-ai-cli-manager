@@ -1,5 +1,15 @@
 # Desktop validation
 
+## 0.7.0 desktop Skillshare
+
+Run `SKILLSHARE_ARCHIVE=/path/to/skillshare_0.38.6_linux_amd64.tar.gz bash tests/skillshare-archive.sh` with bubblewrap, jq and rsync. The network-isolated root lab serves the official archive from a fixture, installs the verified binary, imports a synthetic skill, restores offline with the source absent, updates through the cached CLI and rolls back. Rust fixtures cover strict approval, local edits, deletion, failed saves, isolation, source changes, worker admission and conflicting links. Chromium checks used rendered PHP and mocked responses at 390 and 1440 pixels.
+
+Verify real share permissions, agent skill discovery, notifications, memory use, cron timing and array-stop drain during supervised Unraid validation.
+
+## 0.6.0 CI artifact
+
+[CI](https://github.com/GoogilyBoogily/unraid-ai-cli-manager/actions/runs/49191859683) passed at `e07e707293b4a4bca6a5b057dc3bbf0db4e9aa31`. Package SHA256 `bfed81d6500d8961399129103cad98435e5baa090234338716f5e3194c44aeb9`. Manifest SHA256 `f3803055e401c9271c80ef9ca470087f6e2287ac5bc7fc5f30357c7d2b39b9f1`.
+
 ## 0.6.0 desktop providers
 
 Rust fixtures cover assignment isolation, keyless local endpoints, model-list filtering, CSRF, simulated native login and logout, credential replacement, failed saves and offline restore with the wrong and correct keys. The archive lab encrypts OpenCode's database and reopens synthetic conversations after offline restore. The Core lab uses disposable state.

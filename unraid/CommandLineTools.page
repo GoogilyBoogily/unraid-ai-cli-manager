@@ -28,15 +28,43 @@ Icon="terminal"
 #ai-cli-manager .aim-metrics strong {display:block;font-size:1.25em;font-variant-numeric:tabular-nums;margin-top:.2em}
 #ai-cli-manager .aim-actions {margin:1em 0}
 #ai-cli-manager .aim-actions button {margin:0}
+#ai-cli-manager [data-review] {white-space:pre-wrap;overflow-wrap:anywhere;max-height:15em;overflow:auto}
 #ai-cli-manager [data-notices]:empty {display:none}
 #ai-cli-manager [data-notices] {border-left:3px solid #f58220;padding-left:.8em;white-space:pre-line}
 </style>
 <div class="aim-pilot"><strong>Pilot</strong> Review update settings for existing installations. Server validation is in progress.</div>
 <nav aria-label="Manager views">
-<?php foreach (['Overview','Configuration','Providers','Storage','Diagnostics'] as $view): ?>
+<?php foreach (['Overview','Configuration','Providers','Skillshare','Storage','Diagnostics'] as $view): ?>
 <button type="button" data-view="<?=$view?>" aria-pressed="<?=$view === 'Overview' ? 'true' : 'false'?>"><?=$view?></button>
 <?php endforeach; ?>
 </nav>
+<section data-panel="Skillshare" hidden>
+<p>Skillshare reads a mounted source and copies skills into selected agents. Keep this folder private. Anyone who can edit it can change instructions for agents running as root. The manager never publishes changes.</p>
+<div class="aim-tools">
+<?php foreach (['claude'=>'Claude Code','codex'=>'Codex','opencode'=>'OpenCode','pi'=>'Pi Coding Agent'] as $agent=>$label): ?>
+<fieldset data-skillshare="<?=$agent?>">
+<legend><?=$label?></legend>
+<p data-sync-state role="status"></p>
+<label>Source directory <input data-source maxlength="512" placeholder="/mnt/user/appdata/team-skills"></label>
+<label>Identity from source-id <input data-identity maxlength="96"></label>
+<label><input type="checkbox" data-strict> Review every change</label>
+<label><input type="checkbox" data-manual> Manual sync only</label>
+<p>Otherwise checks after restore and hourly. Review instructions before starting a new session.</p>
+<div class="aim-actions">
+<?php foreach (['install'=>'Install / update CLI','trust'=>'Trust and enable','sync'=>'Sync now','disable'=>'Disable','rollback'=>'Roll back'] as $operation=>$title): ?>
+<button type="button" data-sync="<?=$operation?>" disabled><?=$title?></button>
+<?php endforeach; ?>
+</div>
+<pre data-review></pre>
+<div class="aim-actions">
+<?php foreach (['approve'=>'Approve changes','adopt'=>'Adopt local edits','reapply'=>'Reapply source','relinquish'=>'Keep conflicts local'] as $operation=>$title): ?>
+<button type="button" data-sync="<?=$operation?>" hidden><?=$title?></button>
+<?php endforeach; ?>
+</div>
+</fieldset>
+<?php endforeach; ?>
+</div>
+</section>
 <section id="aim-providers" data-panel="Providers" hidden>
 <p>Use an assigned endpoint with <code>ai-cli-manager launch --tool AGENT</code>. Normal agent commands keep their native accounts. Managed endpoint sessions require manual reconnection.</p>
 <fieldset>

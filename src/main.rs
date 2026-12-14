@@ -16,6 +16,7 @@ mod preflight;
 mod process;
 mod providers;
 mod sessions;
+mod skillshare;
 mod sqlite;
 mod storage;
 mod tools;
@@ -35,6 +36,8 @@ struct Arguments {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Queue a Skillshare request from JSON on stdin.
+    Skillshare,
     /// Read one provider registry request as JSON from stdin.
     Providers,
     /// Launch an interactive agent with its explicit provider assignment.
@@ -117,6 +120,10 @@ enum Action {
 
 #[derive(Subcommand)]
 enum InternalAction {
+    SkillshareWorker {
+        #[arg(long)]
+        background: bool,
+    },
     Herdr {
         #[arg(value_enum)]
         action: herdr::Action,
@@ -250,6 +257,7 @@ fn execute_operation(
 fn run(arguments: Arguments) -> Result<Value> {
     let environment = Environment::from_process()?;
     match arguments.command {
+        Action::Skillshare => skillshare::request(&environment),
         Action::Providers => providers::request(&environment),
         Action::Launch { tool } => providers::launch(&environment, tool),
         Action::Auth {
@@ -276,6 +284,13 @@ fn run(arguments: Arguments) -> Result<Value> {
                 "confirmation_required",
                 "confirm Core action",
             )),
+            InternalAction::SkillshareWorker { background } => {
+                let result = skillshare::worker(&environment, background);
+                if background {
+                    std::process::exit(if result.is_ok() { 0 } else { 1 })
+                }
+                result
+            }
             InternalAction::HerdrWorker { action } => herdr::worker(&environment, action),
             InternalAction::Signal { tool } => monitor::signal(&environment, tool),
             InternalAction::Monitor => monitor::run(&environment),

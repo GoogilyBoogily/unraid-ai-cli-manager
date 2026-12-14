@@ -324,8 +324,14 @@ pub(crate) fn run_path(
                 .context("cannot duplicate command diagnostics")?,
         )
         .process_group(0);
-    if home.is_some() {
+    if let Some(isolated) = home {
         command.env_clear();
+        if environment.cancel_on_stop {
+            command
+                .current_dir(isolated)
+                .env("SKILLSHARE_AUTO_UPDATE_CHECK", "false")
+                .env("DO_NOT_TRACK", "1");
+        }
     }
     let default_home = environment.path("/root");
     let home = home.unwrap_or(&default_home);
@@ -358,7 +364,8 @@ pub(crate) fn run_path(
         if let Some(status) = child.try_wait().context("cannot wait for command")? {
             break status;
         }
-        let cancelled = cancellation.is_some_and(Path::exists);
+        let cancelled = cancellation.is_some_and(Path::exists)
+            || (environment.cancel_on_stop && environment.stopping());
         let too_large = stdout
             .metadata()
             .context("cannot inspect command output")?

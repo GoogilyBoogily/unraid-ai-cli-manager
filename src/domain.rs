@@ -252,6 +252,8 @@ pub(crate) enum ReleasePolicy {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ToolSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) skillshare: Option<crate::skillshare::Trust>,
     #[serde(default = "default_storage_reserve_mib")]
     pub(crate) storage_reserve_mib: u32,
     #[serde(default = "default_ram_reserve_mib")]
@@ -285,6 +287,7 @@ impl Default for ToolSettings {
             upstream_enabled: false,
             release_policy: ReleasePolicy::default(),
             defer_while_active: false,
+            skillshare: None,
             allow_root_recovery: false,
             encrypt_credentials: false,
             save_profile: None,
@@ -371,6 +374,10 @@ impl Settings {
                 crate::storage::check_overlap(self.storage_path(tool), crate::herdr::STORE)?;
             }
             let selected = self.tool(tool);
+            crate::storage::check_overlap(self.storage_path(tool), crate::skillshare::STORE)?;
+            if let Some(source) = &selected.skillshare {
+                source.validate(self)?;
+            }
             if selected.allow_root_recovery && !tool.requires_root_consent() {
                 return Err(ManagerError::Rejected(
                     "invalid_settings",

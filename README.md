@@ -6,6 +6,10 @@ One Unraid plugin for root's host-native Claude Code, Codex, OpenCode and Pi Cod
 
 **Pilot build. Server validation is in progress.** Installation and adoption have been exercised on one Unraid 7.4.1 host. The package targets x86_64 Unraid 7.3.4 through major version 7. Unraid 8 and prerelease OS versions are excluded. Compatibility bounds aren't a claim that every accepted version has been tested.
 
+## Skillshare in 0.7.0
+
+[Skillshare](docs/skillshare.md) is optional and starts disabled. Install the shared CLI from **Settings → AI Agent Manager → Skillshare**, then approve a mounted source separately for each initialized agent. Use **Review every change** to require approval before applying new content. Local edits always require a decision.
+
 ## Providers and authentication in 0.6.0
 
 Use a root terminal after initialization. Run `ai-cli-manager auth --tool codex` for device sign-in. Substitute `claude`, `opencode` or `pi --provider NAME` for the corresponding native login. Add `--logout` to sign out. Complete the vendor prompts, then check the returned save job in Overview. Authentication terminals are excluded from managed recovery.

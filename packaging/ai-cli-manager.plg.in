@@ -6,6 +6,7 @@
  launch="Settings/CommandLineTools" icon="terminal">
 <CHANGES>
 ### @VERSION@
+Skillshare is optional and disabled by default. Review the source and permissions before enabling synchronization.
 Optional provider assignments, terminal sign-in and credential encryption. Provision a separate key before enabling encryption.
 OpenCode and Pi Coding Agent are optional. Automatic recovery for either requires explicit root consent.
 Optional Herdr Core 0.1.23 runs in RAM. Leave it disabled on production until lifecycle testing passes. Eligible interrupted sessions can resume automatically. Review recovery settings before use.

@@ -344,6 +344,11 @@ fn drain(
         }
     }
     drain.cancel(environment);
+    if let Err(error) = crate::skillshare::shutdown(environment, admission_deadline) {
+        drain
+            .errors
+            .push(json!({"skillshare":crate::domain::SafeFailure::from(&error)}));
+    }
     if let Err(error) = crate::monitor::wait_stopped(environment, admission_deadline) {
         drain
             .errors

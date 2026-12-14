@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0 — Skillshare
+
+- Install the optional pinned Skillshare CLI and trust a mounted source separately for each agent.
+- Pull after restore and hourly, or choose manual sync. Review exact revisions, resolve local changes and roll back managed files.
+- Keep project settings, MCP servers, agent hooks and extensions outside synchronization.
+
 ## 0.6.0 — Providers and authentication
 
 - Assign endpoints and models per agent. Use `ai-cli-manager launch` to select an assignment.

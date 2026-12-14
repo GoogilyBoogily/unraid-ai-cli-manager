@@ -336,6 +336,8 @@ fn tool_status(
         "errors":errors,"events":events.unwrap_or_default(),"log_error":log_error,
         "job":latest.as_ref().map(|job|json!({"job_identifier":job.job_identifier,"state":job.state,"diagnostic_error":job.diagnostic_error,"refusal":job.admission_refusal().then_some(&job.error_message)}))
     });
+    report["skillshare"] = crate::skillshare::status(environment, tool)
+        .unwrap_or_else(|error| json!({"error":error.code()}));
     report["storage_path"] = json!(settings.storage_path(tool));
     report["storage_usage"] = json!(storage_usage);
     for (key, source) in [

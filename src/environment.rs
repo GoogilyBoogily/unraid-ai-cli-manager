@@ -10,6 +10,7 @@ use std::{
 pub(crate) struct Environment {
     root: PathBuf,
     pub(crate) fixture: bool,
+    pub(crate) cancel_on_stop: bool,
 }
 
 pub(crate) const REQUIRED_PROGRAMS: &[&str] = &[
@@ -56,6 +57,7 @@ impl Environment {
         Ok(Self {
             root: PathBuf::from("/"),
             fixture: false,
+            cancel_on_stop: false,
         })
     }
 
@@ -77,6 +79,7 @@ impl Environment {
         Ok(Self {
             root: canonical,
             fixture: true,
+            cancel_on_stop: false,
         })
     }
 
