@@ -68,6 +68,7 @@ python3 - "$r/root/.opencode-managed/data/opencode/opencode.db" "$oc_id" <<'PYTH
 import sqlite3, sys
 db = sqlite3.connect(sys.argv[1], uri=False)
 db.execute("insert into session_v2(id,project_id,slug,directory,title,version,time_created,time_updated) select ?,id,'testing','/work','Offline test','2.5.1',10000,10000 from project limit 1", (sys.argv[2],))
+db.execute("insert into account values ('fixture','lab@example.test','https://example.test','dummy-access','dummy-refresh',1,1,1)")
 db.commit()
 PYTHON
 file="$r/root/.pi/agent/sessions/--work--/2026-12-13T12-00-00-000Z_$pi_id.jsonl"
@@ -88,12 +89,31 @@ open_agents() {
   done
 }
 open_agents
+settings="$r/boot/config/plugins/ai-cli-manager/settings.json"
+jq ".opencode.encrypt_credentials = true" "$settings" >"$settings.new"
+mv "$settings.new" "$settings"
+head -c 32 /dev/urandom >"$r/run/ai-cli-manager/credentials.key"
 for tool in pi opencode; do run_job backup --tool "$tool"; done
+current="$r/mnt/user/appdata/opencode/current"
+test -s "$current/credential.aes"
+test ! -e "$current/root/.opencode-managed/data/opencode/opencode.db"
 /hc server stop
 mv "$r/bin/curl" "$r/offline"
 mv "$r/root" "$r/old-home"
 mkdir "$r/root"
+printf '%s\n' '{"valid_for":[]}' >"$r/mnt/user/appdata/opencode/authentication.json"
 for tool in pi opencode; do run_job restore --tool "$tool"; done
+# Simulate interruption after copying the sanitized database but before publishing the marker.
+mv "$r/root/.opencode-persist-restored" "$r/held-marker"
+jq '{generation_identifier}' "$current/manifest.json" >"$r/run/ai-cli-manager/restore-opencode.json"
+run_job restore --tool opencode
+test -e "$r/root/.opencode-persist-restored"
+python3 - "$r/root/.opencode-managed/data/opencode/opencode.db" "$oc_id" <<'PYTHON'
+import sqlite3, sys
+db = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True)
+assert db.execute("select access_token,refresh_token,token_expiry from account where id='fixture'").fetchone() == ("","",0)
+assert db.execute("select directory from session_v2 where id=?", (sys.argv[2],)).fetchone() == ("/work",)
+PYTHON
 open_agents
 /hc server stop
 /manager __internal uninstall

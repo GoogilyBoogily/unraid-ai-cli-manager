@@ -161,6 +161,9 @@ fn lock(environment: &Environment, tool: Tool) -> Result<fs::File> {
 
 pub(crate) fn observe(environment: &Environment, tool: Tool, days: u16) -> Result<()> {
     use std::io::IsTerminal;
+    if std::env::var_os("AIM_AUTH_SESSION").is_some() {
+        return Ok(());
+    }
     let Some(hooks) = &tool.adapter().hooks else {
         return Ok(());
     };
@@ -275,6 +278,9 @@ pub(crate) fn observe(environment: &Environment, tool: Tool, days: u16) -> Resul
     write_live(&location(environment, tool)?, &bytes)?;
     drop(_lock);
     update.cwd = reported_cwd;
+    if std::env::var_os("AIM_PROVIDER_SESSION").is_some() {
+        return recovery::conflict(environment, tool, &update.session_id);
+    }
     recovery::observe(environment, tool, &update, event, conflict)
 }
 

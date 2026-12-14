@@ -1,5 +1,15 @@
 # Desktop validation
 
+## 0.6.0 desktop providers
+
+Rust fixtures cover assignment isolation, keyless local endpoints, model-list filtering, CSRF, simulated native login and logout, credential replacement, failed saves and offline restore with the wrong and correct keys. The archive lab encrypts OpenCode's database and reopens synthetic conversations after offline restore. The Core lab uses disposable state.
+
+Before rollout, verify HTTPS Settings requests, real vendor authorization, selected model and billing account, token refresh, logout, key provisioning order and OpenCode peak RAM on a disposable host. Check that provider and sign-in terminals never resume automatically. No real provider traffic or production lifecycle tests are part of the desktop suite.
+
+## 0.5.0 CI artifact
+
+[CI](https://github.com/GoogilyBoogily/unraid-ai-cli-manager/actions/runs/49188672505) passed at `088ca3b423b186b94d08637aa0afa649fe6d234c`. Package SHA256 `eba9dc1554d5d993f3336e1653bca94b9cb0ce51c9f6691323df59ed0ebabc76`. Manifest SHA256 `46b9ffcb99233b63785c5a7e7b9d20d97ffdf0143d5cb5212e1fd3072a879ecd`.
+
 ## 0.5.0 desktop agents
 
 Run `AGENT_ARCHIVES=/path/to/archives bash tests/agent-archives.sh` on Linux with bubblewrap, jq, Python SQLite, rsync and hc on PATH. Supply the original [OpenCode archive](https://github.com/anomalyco/opencode/releases/tag/v2.5.1) and [Pi archive](https://github.com/earendil-works/pi/releases/tag/v1.10.0) named `opencode-linux-x64.tar.gz` and `pi-linux-x64.tar.gz`. Both archive digests are pinned in `src/operations/upstream.rs`. Other versions require the official GitHub release asset digest. This provides no independent publisher signature.

@@ -396,3 +396,15 @@ fn new_agent_recovery_consent_is_explicit_and_scoped() {
         );
     }
 }
+
+#[test]
+fn provider_keys_require_csrf_and_travel_only_on_stdin() {
+    let body = json!({"action":"providers","payload":{"operation":"assign","key":"synthetic"},"csrf_token":"expected"});
+    assert_eq!(
+        validate(body.clone(), true, "POST", "wrong")["rejected"],
+        true
+    );
+    let result = validate(body, true, "POST", "expected");
+    assert_eq!(result["arguments"], json!(["providers"]));
+    assert!(result["stdin"].as_str().unwrap().contains("synthetic"));
+}

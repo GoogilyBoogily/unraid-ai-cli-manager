@@ -33,10 +33,37 @@ Icon="terminal"
 </style>
 <div class="aim-pilot"><strong>Pilot</strong> Review update settings for existing installations. Server validation is in progress.</div>
 <nav aria-label="Manager views">
-<?php foreach (['Overview','Configuration','Storage','Diagnostics'] as $view): ?>
+<?php foreach (['Overview','Configuration','Providers','Storage','Diagnostics'] as $view): ?>
 <button type="button" data-view="<?=$view?>" aria-pressed="<?=$view === 'Overview' ? 'true' : 'false'?>"><?=$view?></button>
 <?php endforeach; ?>
 </nav>
+<section id="aim-providers" data-panel="Providers" hidden>
+<p>Use an assigned endpoint with <code>ai-cli-manager launch --tool AGENT</code>. Normal agent commands keep their native accounts. Managed endpoint sessions require manual reconnection.</p>
+<fieldset>
+<legend>Endpoint</legend>
+<label>Saved provider <select id="aim-saved"></select></label>
+<label>Name <input id="aim-name" maxlength="64"></label>
+<label>API <select id="aim-api"><option value="chat">Chat Completions · Pi, OpenCode</option><option value="responses">Responses · Codex, Pi, OpenCode</option><option value="anthropic">Anthropic · Claude, Pi</option></select></label>
+<label>Base URL <input type="url" id="aim-url" placeholder="http://localhost:11434/v1"></label>
+<label>Default model <input id="aim-default" maxlength="160"></label>
+<button type="button" data-provider="save">Save provider</button>
+<button type="button" data-provider="remove">Remove provider</button>
+</fieldset>
+<fieldset>
+<legend>Agent assignment</legend>
+<label>Agent <select id="aim-agent"><option value="claude">Claude Code</option><option value="codex">Codex</option><option value="opencode">OpenCode</option><option value="pi">Pi Coding Agent</option></select></label>
+<p id="aim-assignment"></p>
+<label>Model override <input id="aim-override" list="aim-models" maxlength="160"></label>
+<datalist id="aim-models"></datalist>
+<label>Replacement API key <input type="password" autocomplete="off" spellcheck="false" maxlength="4096" id="aim-key"></label>
+<label><input type="checkbox" id="aim-encrypt"> Encrypt this key</label>
+<p>Assignment replaces the previous key. Leave blank only for keyless endpoints. API keys require HTTPS. The model check sends the assigned key to the saved endpoint.</p>
+<button type="button" data-provider="assign">Assign</button>
+<button type="button" data-provider="test">Check assigned endpoint and list models</button>
+<button type="button" data-provider="disconnect">Disconnect agent</button>
+<p role="status" id="aim-result"></p>
+</fieldset>
+</section>
 <div data-panel="Configuration" hidden>
 <label>Closed session metadata (days) <input type="number" required id="retention-days" min="0" max="365"></label>
 <button type="button" id="save-retention">Save retention</button>
@@ -81,6 +108,8 @@ Icon="terminal"
 <?php if (in_array($tool, ['pi', 'opencode'], true)): ?>
 <label><input type="checkbox" data-setting="allow_root_recovery"> Allow Herdr to resume interrupted sessions as root. Trusted extensions can run at startup.</label>
 <?php endif; ?>
+<label><input type="checkbox" data-setting="encrypt_credentials"> Encrypt native credentials in new saves (includes the OpenCode database)</label>
+<p>Supply the same private 32-byte file at <code>/run/ai-cli-manager/credentials.key</code> before restore on every boot. Losing it blocks encrypted restores, including OpenCode conversations. Earlier copies remain unchanged.</p>
 <?php if ($tool !== 'codex'): ?>
 <label><input type="checkbox" data-setting="defer_while_active"> Wait for active sessions before updating</label>
 <?php else: ?>
@@ -110,7 +139,7 @@ Icon="terminal"
 <details data-technical>
 <summary>Technical details</summary>
 <dl data-status></dl>
-<p>Authenticate in an Unraid root terminal: <code><?=['claude'=>'claude','codex'=>'codex login','opencode'=>'opencode auth login','pi'=>'pi auth login &lt;provider&gt;'][$tool]?></code>. Keep tokens out of this page.</p>
+<p>Authenticate in an Unraid root terminal: <code>ai-cli-manager auth --tool <?=$tool?><?=$tool === 'pi' ? ' --provider &lt;provider&gt;' : ''?></code>. Keep tokens out of this page.</p>
 </details>
 <details data-sessions>
 <summary>Session metadata</summary>

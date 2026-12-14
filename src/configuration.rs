@@ -325,6 +325,7 @@ pub(crate) struct SettingsChange {
     release_policy: Option<crate::domain::ReleasePolicy>,
     defer_while_active: Option<bool>,
     allow_root_recovery: Option<bool>,
+    pub(crate) encrypt_credentials: Option<bool>,
     save_profile: Option<crate::domain::SaveProfile>,
     inherit_profile: Option<bool>,
     pub(crate) tool: Option<Tool>,
@@ -407,6 +408,12 @@ pub(crate) fn save_settings(environment: &Environment, change: SettingsChange) -
         if let Some(policy) = change.release_policy {
             selected.release_policy = policy;
         }
+        if let Some(enabled) = change.encrypt_credentials {
+            if enabled {
+                crate::credentials::cipher(environment)?;
+            }
+            selected.encrypt_credentials = enabled;
+        }
         if let Some(consent) = change.allow_root_recovery {
             if !tool.requires_root_consent() {
                 return Err(ManagerError::Rejected(
@@ -434,6 +441,7 @@ pub(crate) fn save_settings(environment: &Environment, change: SettingsChange) -
         || change.release_policy.is_some()
         || change.defer_while_active.is_some()
         || change.allow_root_recovery.is_some()
+        || change.encrypt_credentials.is_some()
     {
         return Err(ManagerError::Rejected(
             "invalid_settings",

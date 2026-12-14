@@ -49,8 +49,9 @@ dependencies = [
 
 [[package]]
 name = "ai-cli-manager"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
+ "aes-gcm",
  "clap",
  "pgp",
  "rusqlite",
@@ -60,6 +61,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "toml_edit",
+ "zeroize",
 ]
 
 [[package]]

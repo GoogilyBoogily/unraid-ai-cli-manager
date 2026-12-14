@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod configuration;
+mod credentials;
 mod diagnostics;
 mod domain;
 mod environment;
@@ -13,6 +14,7 @@ mod monitor;
 mod operations;
 mod preflight;
 mod process;
+mod providers;
 mod sessions;
 mod sqlite;
 mod storage;
@@ -33,6 +35,22 @@ struct Arguments {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Read one provider registry request as JSON from stdin.
+    Providers,
+    /// Launch an interactive agent with its explicit provider assignment.
+    Launch {
+        #[arg(long, value_enum)]
+        tool: Tool,
+    },
+    /// Run native sign-in or sign-out, then save the agent.
+    Auth {
+        #[arg(long, value_enum)]
+        tool: Tool,
+        #[arg(long)]
+        logout: bool,
+        #[arg(long)]
+        provider: Option<String>,
+    },
     /// Inspect adoption prerequisites without writing files or invoking a vendor CLI.
     Preflight {
         #[arg(long, value_enum, default_value = "all")]
@@ -232,6 +250,13 @@ fn execute_operation(
 fn run(arguments: Arguments) -> Result<Value> {
     let environment = Environment::from_process()?;
     match arguments.command {
+        Action::Providers => providers::request(&environment),
+        Action::Launch { tool } => providers::launch(&environment, tool),
+        Action::Auth {
+            tool,
+            logout,
+            provider,
+        } => providers::authenticate(&environment, tool, logout, provider),
         Action::Preflight { tool, .. } => preflight::report(&environment, tool),
         Action::Recovery {
             tool,
@@ -362,7 +387,14 @@ fn run(arguments: Arguments) -> Result<Value> {
                         "settings request is too large",
                     ));
                 }
-                configuration::save_settings(&environment, serde_json::from_slice(&bytes)?)?;
+                let change: configuration::SettingsChange = serde_json::from_slice(&bytes)?;
+                let save = change.tool.filter(|_| change.encrypt_credentials.is_some());
+                configuration::save_settings(&environment, change)?;
+                if let Some(tool) = save
+                    && environment.path(tool.marker()).is_file()
+                {
+                    return jobs::submit(&environment, tool, Operation::Backup, false, 600_000);
+                }
                 Ok(json!({"saved":true}))
             }
             InternalAction::Supervise { identifier } => jobs::supervise(&environment, &identifier),
@@ -434,7 +466,9 @@ fn main() {
         return;
     }
     let arguments = Arguments::parse();
-    rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
+    if !matches!(arguments.command, Action::Launch { .. }) {
+        rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
+    }
     match run(arguments) {
         Ok(value) => {
             println!("{value}");

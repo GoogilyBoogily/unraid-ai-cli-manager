@@ -484,6 +484,7 @@ fn protect_live_file(path: &Path, metadata: &fs::Metadata) -> Result<()> {
 
 pub(crate) fn capture_state(
     environment: &Environment,
+    encrypt: bool,
     tool: Tool,
     destination: &Path,
     basis: Option<&Path>,
@@ -520,7 +521,17 @@ pub(crate) fn capture_state(
             }
         }
     }
+    let omit = if encrypt {
+        spec.credential.map(Path::new)
+    } else {
+        None
+    };
     let mut exclusions = runtime_exclusions;
+    if let Some(path) = omit {
+        exclusions.push(exclude_path(path.strip_prefix(spec.state).map_err(
+            |_| ManagerError::Rejected("invalid_settings", "credential outside agent state"),
+        )?)?);
+    }
     exclusions.push(format!("/{}", crate::sessions::FILE));
     exclusions.push(format!("/{}*", crate::sessions::TEMP_PREFIX));
     if let Ok(relative) = Path::new(spec.package).strip_prefix(spec.state) {
@@ -587,6 +598,9 @@ pub(crate) fn capture_state(
             let relative = source
                 .strip_prefix(&root)
                 .expect("database within live root");
+            if Some(relative) == omit {
+                continue;
+            }
             let target = destination.join(relative);
             if entry_exists(&target)? {
                 return Err(ManagerError::Rejected(
@@ -599,6 +613,7 @@ pub(crate) fn capture_state(
         let expected: Vec<_> = databases
             .iter()
             .map(|path| path.strip_prefix(&root).expect("database root").to_owned())
+            .filter(|p| Some(p.as_path()) != omit)
             .collect();
         let captured: Vec<_> = database_paths(&destination.join(spec.state))?
             .iter()

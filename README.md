@@ -6,6 +6,24 @@ One Unraid plugin for root's host-native Claude Code, Codex, OpenCode and Pi Cod
 
 **Pilot build. Server validation is in progress.** Installation and adoption have been exercised on one Unraid 7.4.1 host. The package targets x86_64 Unraid 7.3.4 through major version 7. Unraid 8 and prerelease OS versions are excluded. Compatibility bounds aren't a claim that every accepted version has been tested.
 
+## Providers and authentication in 0.6.0
+
+Use a root terminal after initialization. Run `ai-cli-manager auth --tool codex` for device sign-in. Substitute `claude`, `opencode` or `pi --provider NAME` for the corresponding native login. Add `--logout` to sign out. Complete the vendor prompts, then check the returned save job in Overview. Authentication terminals are excluded from managed recovery.
+
+In **Providers**, save a base URL, protocol and default model. Assign it to one agent at a time. An override replaces the model for that agent. Each assignment replaces its key. Use HTTPS for both Unraid key entry and remote providers. Local HTTP is limited to keyless localhost and private or loopback IPv4 endpoints. The optional model check sends the assigned key to the endpoint and queries its models list. It does not run inference or verify billing.
+
+| API | Agents |
+| --- | --- |
+| Chat Completions | Pi, OpenCode |
+| Responses | Codex, Pi, OpenCode |
+| Anthropic | Claude Code, Pi |
+
+Start an assigned session with `ai-cli-manager launch --tool codex` or substitute the agent name. Native launch commands keep their own configuration. Claude with a native credential file requires the official endpoint. Agent extensions, local project settings and child processes run as root and may access environment variables. Use only trusted projects. Each agent controls retries and routing. Reconnect assigned sessions manually to avoid automatic billing changes.
+
+**Encryption is optional and off by default.** Before enabling it, arrange to restore the same 32 random bytes from an independent secure store to `/run/ai-cli-manager/credentials.key` on every boot before agent restore. Use a root-owned regular file with mode 0600 and no links. Keep the key off flash and separate from appdata. A missing or incorrect key blocks access. Restore the original key and retry. Losing it can also lose access to OpenCode conversations.
+
+The per-agent checkbox protects new saves of the native credential file, including the whole OpenCode database. The provider checkbox separately protects the assigned API key in `/mnt/user/appdata/ai-cli-manager-providers/providers.json`. Both use AES-256-GCM. Live files remain usable in RAM. Earlier generations, arbitrary secrets in configuration and transcripts, and legacy copies retain their existing protection. Confirm a successful save before shutting down. Generation format 4 requires 0.6.0 or later. Avoid downgrading the manager over these saves.
+
 **0.4.0 adds [automatic recovery through optional Herdr Core](docs/herdr-integration.md).** Core remains disabled by default. Keep it disabled on production pending lifecycle validation. Enabling Core also enables automatic recovery of eligible interrupted sessions.
 
 **0.2.0 changes how releases are selected.** Existing installations keep monitoring and saving state. For each tool, open Configuration, review the channel and automatic update setting, then enable **Allow vendor downloads after review**. Replace the legacy highest verified policy with a supported channel or a pin. Fresh installations default to stable releases with automatic updates enabled.

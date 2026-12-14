@@ -116,6 +116,8 @@ pub(crate) struct Manifest {
     incremental: bool,
     #[serde(default)]
     databases: Option<Vec<PathBuf>>,
+    #[serde(default)]
+    sealed: bool,
 }
 pub(crate) struct CommittedGeneration {
     pub(crate) storage: StorageLease,
@@ -140,7 +142,7 @@ fn valid_identifier(identifier: &str) -> bool {
 fn package_root(path: &Path, manifest: &Manifest) -> Result<PathBuf> {
     match (manifest.format_version, &manifest.package_identifier) {
         (1, None) => Ok(path.join("root")),
-        (2 | 3, Some(identifier)) if valid_identifier(identifier) => {
+        (2..=4, Some(identifier)) if valid_identifier(identifier) => {
             let packages = path
                 .parent()
                 .and_then(Path::parent)
@@ -171,11 +173,25 @@ pub(crate) fn recovery_root(
     env: &Environment,
     storage: &StorageLease,
     tool: Tool,
-) -> Result<PathBuf> {
-    let (path, _) = selected(env, storage, tool, "current", false)?.ok_or(
+) -> Result<(PathBuf, Option<tempfile::TempDir>)> {
+    let (path, manifest) = selected(env, storage, tool, "current", false)?.ok_or(
         ManagerError::Rejected("missing_generation", "no committed conversation state"),
     )?;
-    Ok(path.join("root").join(tool.persistence().state))
+    let temp = if tool == Tool::Opencode && manifest.sealed {
+        let temp =
+            tempfile::tempdir_in(env.path("/root")).context("cannot stage recovery evidence")?;
+        crate::credentials::materialize(
+            env,
+            tool,
+            &path,
+            &manifest.generation_identifier,
+            temp.path(),
+        )?;
+        Some(temp)
+    } else {
+        None
+    };
+    Ok((path.join("root").join(tool.persistence().state), temp))
 }
 
 fn selected(
@@ -281,6 +297,21 @@ fn selected(
             "unsafe generation payload",
         ));
     }
+    if manifest.sealed != tools::entry_exists(&path.join(crate::credentials::SEALED))?
+        || (manifest.sealed
+            && (manifest.format_version != 4
+                || tools::entry_exists(&path.join("root").join(
+                    tool.persistence().credential.ok_or(ManagerError::Rejected(
+                        "credential_unavailable",
+                        "unknown credential",
+                    ))?,
+                ))?))
+    {
+        return Err(ManagerError::Rejected(
+            "credential_unavailable",
+            "invalid sealed generation",
+        ));
+    }
     tools::validate_state(&path.join("root"), &environment.path("/root"), tool)?;
     tools::validate_package(&package_root(&path, &manifest)?, tool, &manifest.package)?;
     if check_databases && tool.persistence().sqlite {
@@ -375,7 +406,7 @@ fn recovery_warning(root: &Path) -> Result<Option<Value>> {
         .transpose()
 }
 
-fn same_credential(left: &Path, right: &Path) -> Result<bool> {
+fn same_credential(tool: Tool, left: &Path, right: &Path, live: bool) -> Result<bool> {
     for path in [left, right] {
         if !tools::entry_exists(path)?
             || !fs::symlink_metadata(path)
@@ -385,35 +416,83 @@ fn same_credential(left: &Path, right: &Path) -> Result<bool> {
             return Ok(false);
         }
     }
+    if tool == Tool::Opencode {
+        return Ok(crate::credentials::opencode_identity(left, true)?
+            == crate::credentials::opencode_identity(right, !live)?);
+    }
     Ok(fs::read(left).context("cannot compare earlier credential")?
         == fs::read(right).context("cannot compare saved credential")?)
 }
 
-fn record_authentication(root: &Path, manifest: &Manifest) -> Result<()> {
-    let Some(credential) = manifest.tool.persistence().credential else {
-        return Ok(());
+fn matches_saved_auth(
+    env: &Environment,
+    tool: Tool,
+    previous: &Path,
+    id: &str,
+    home: &Path,
+    live: bool,
+) -> Result<bool> {
+    let Some(relative) = tool.persistence().credential else {
+        return Ok(true);
     };
-    let generations = root.join("generations");
-    let current = generations
-        .join(&manifest.generation_identifier)
-        .join("root")
-        .join(credential);
+    let temporary;
+    let saved = if tools::entry_exists(&previous.join(crate::credentials::SEALED))? {
+        temporary =
+            tempfile::tempdir_in(env.path("/root")).context("cannot stage earlier credential")?;
+        crate::credentials::materialize(env, tool, previous, id, temporary.path())?;
+        temporary.path().join(relative)
+    } else {
+        previous.join("root").join(relative)
+    };
+    let candidate = home.join(relative);
+    same_credential(tool, &saved, &candidate, live)
+}
+
+fn authentication_record(
+    env: &Environment,
+    root: &Path,
+    staging: &Path,
+    manifest: &Manifest,
+) -> Result<Option<Value>> {
+    let Some(credential) = manifest.tool.persistence().credential else {
+        return Ok(None);
+    };
     let mut valid_for = Vec::new();
-    if tools::entry_exists(&current)? {
+    let home = staging.join("root");
+    if manifest.sealed || tools::entry_exists(&home.join(credential))? {
         valid_for.push(&manifest.generation_identifier);
         if let Some(previous) = &manifest.predecessor_identifier
-            && same_credential(
-                &generations.join(previous).join("root").join(credential),
-                &current,
-            )?
+            && valid_identifier(previous)
+            && authentication_confirmed(root, previous)?
         {
-            valid_for.push(previous);
+            let temporary;
+            let candidate = if manifest.sealed {
+                temporary = tempfile::tempdir_in(env.path("/root"))
+                    .context("cannot compare saved credentials")?;
+                crate::credentials::materialize(
+                    env,
+                    manifest.tool,
+                    staging,
+                    &manifest.generation_identifier,
+                    temporary.path(),
+                )?;
+                temporary.path()
+            } else {
+                &home
+            };
+            if matches_saved_auth(
+                env,
+                manifest.tool,
+                &root.join("generations").join(previous),
+                previous,
+                candidate,
+                false,
+            )? {
+                valid_for.push(previous);
+            }
         }
     }
-    replace_json(
-        &root.join("authentication.json"),
-        &json!({"valid_for":valid_for}),
-    )
+    Ok(Some(json!({"valid_for":valid_for})))
 }
 
 fn authentication_confirmed(root: &Path, identifier: &str) -> Result<bool> {
@@ -620,9 +699,34 @@ fn capture_into(
     allow_cached: bool,
     storage: StorageLease,
 ) -> Result<CommittedGeneration> {
+    let _authentication = crate::jobs::lock_file(
+        &environment.path(format!("/run/ai-cli-manager/{}-auth.lock", tool.name())),
+    )?;
     finish_publication(&storage.root())?;
     let previous = selected(environment, &storage, tool, "current", true)?;
     let home = environment.path("/root");
+    let encrypt = environment.settings()?.tool(tool).encrypt_credentials;
+    if let Some(previous) = previous.as_ref()
+        && let Some(file) = tool.persistence().credential
+        && (previous.1.sealed || tools::entry_exists(&previous.0.join("root").join(file))?)
+        && match matches_saved_auth(
+            environment,
+            tool,
+            &previous.0,
+            &previous.1.generation_identifier,
+            &home,
+            true,
+        ) {
+            Ok(equal) => !equal,
+            Err(ManagerError::Rejected(
+                "credential_key_unavailable" | "credential_unavailable",
+                _,
+            )) if !encrypt => true,
+            Err(error) => return Err(error),
+        }
+    {
+        crate::credentials::revoke(&storage.root())?;
+    }
     tools::validate_state(&home, &home, tool)?;
     let known = previous.as_ref().map(|(_, manifest)| manifest);
     let (mut package, mut live_package_error) =
@@ -677,7 +781,9 @@ fn capture_into(
         .map(|(path, _)| path.join("root").join(tool.persistence().state));
     let incremental = basis.is_some() && supports_hardlinks(staging.path())?;
     let basis = if incremental { basis.as_deref() } else { None };
-    tools::capture_state(environment, tool, &payload, basis, deadline)?;
+    let sealed = encrypt
+        && crate::credentials::capture(environment, tool, staging.path(), &identifier, deadline)?;
+    tools::capture_state(environment, encrypt, tool, &payload, basis, deadline)?;
     if live_package_error.is_none() {
         let check = tools::inspect_live(environment, tool).and_then(|current| {
             if current == package {
@@ -722,7 +828,8 @@ fn capture_into(
     };
     let manifest = Manifest {
         manager: "ai-cli-manager".to_owned(),
-        format_version: 3,
+        format_version: 4,
+        sealed,
         databases: Some(database_inventory(&payload, tool)?),
         incremental,
         package_identifier: Some(package_identifier),
@@ -733,10 +840,11 @@ fn capture_into(
         created_at: timestamp()?,
         package,
     };
-    publish_generation(storage, staging, manifest, deadline)
+    publish_generation(environment, storage, staging, manifest, deadline)
 }
 
 fn publish_generation(
+    environment: &Environment,
     storage: StorageLease,
     staging: tempfile::TempDir,
     manifest: Manifest,
@@ -745,6 +853,7 @@ fn publish_generation(
     let root = storage.root();
     let identifier = &manifest.generation_identifier;
     write_json(&staging.path().join("manifest.json"), &manifest)?;
+    let auth = authentication_record(environment, &root, staging.path(), &manifest)?;
     synchronize_tree(staging.path())?;
     if Instant::now() >= deadline {
         return Err(ManagerError::Rejected(
@@ -760,7 +869,9 @@ fn publish_generation(
         .context("cannot open generation directory")?
         .sync_all()
         .context("cannot sync published generation")?;
-    record_authentication(&root, &manifest)?;
+    if let Some(record) = auth {
+        replace_json(&root.join("authentication.json"), &record)?;
+    }
     if let Some(previous) = &manifest.predecessor_identifier {
         replace_json(
             &root.join("publication.json"),
@@ -869,6 +980,29 @@ fn prune(root: &Path, current: &Manifest) -> Result<()> {
 #[cfg(all(test, feature = "test-support"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interrupted_opencode_restore_checks_accounts_including_live_wal() {
+        let dir = tempfile::tempdir().unwrap();
+        let saved = dir.path().join("saved.db");
+        let live = dir.path().join("live.db");
+        rusqlite::Connection::open(&saved)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE credential(value TEXT); INSERT INTO credential VALUES('first');
+             CREATE TABLE session_v2(id TEXT);",
+            )
+            .unwrap();
+        fs::copy(&saved, &live).unwrap();
+        let db = rusqlite::Connection::open(&live).unwrap();
+        db.execute_batch("PRAGMA journal_mode=WAL; INSERT INTO session_v2 VALUES('session');")
+            .unwrap();
+        assert!(same_credential(Tool::Opencode, &saved, &live, true).unwrap());
+        db.execute_batch("UPDATE credential SET value='second'")
+            .unwrap();
+        assert!(!same_credential(Tool::Opencode, &saved, &live, true).unwrap());
+    }
+
     #[test]
     fn renamed_share_path_does_not_redirect_storage_writes_to_rootfs() {
         let root = tempfile::tempdir_in("/tmp").expect("fixture");
@@ -954,6 +1088,7 @@ fn stage_restore(
     tool: Tool,
     storage: &StorageLease,
     fallback: bool,
+    force_sign_in: bool,
     deadline: Instant,
 ) -> Result<(tempfile::TempDir, Manifest, bool)> {
     let selector = if fallback { "previous" } else { "current" };
@@ -961,10 +1096,13 @@ fn stage_restore(
         ManagerError::Rejected("missing_generation", "no committed generation exists"),
     )?;
     let store = storage.root();
-    let require_sign_in = (fallback
-        || tools::entry_exists(&store.join("authentication.json"))?
-        || recovery_warning(&store)?.is_some())
-        && !authentication_confirmed(&store, &manifest.generation_identifier)?;
+    let require_sign_in = force_sign_in
+        || (manifest.format_version >= 4
+            || manifest.sealed
+            || fallback
+            || tools::entry_exists(&store.join("authentication.json"))?
+            || recovery_warning(&store)?.is_some())
+            && !authentication_confirmed(&store, &manifest.generation_identifier)?;
     let journal_path = restore_journal(environment, tool);
     let recovering = match fs::read(&journal_path) {
         Ok(bytes) => {
@@ -990,7 +1128,7 @@ fn stage_restore(
     let candidate = temporary.path().join("root");
     let credential_exclusion = spec
         .credential
-        .filter(|_| require_sign_in)
+        .filter(|_| require_sign_in && tool != Tool::Opencode)
         .map(|file| format!("/{file}"));
     let exclusions: Vec<_> = credential_exclusion.iter().map(String::as_str).collect();
     tools::transfer(
@@ -1000,6 +1138,18 @@ fn stage_restore(
         &exclusions,
         deadline,
     )?;
+    if manifest.sealed && (!require_sign_in || tool == Tool::Opencode) {
+        crate::credentials::materialize(
+            environment,
+            tool,
+            &path,
+            &manifest.generation_identifier,
+            &candidate,
+        )?;
+    }
+    if require_sign_in && tool == Tool::Opencode {
+        crate::credentials::sanitize_opencode(&candidate)?;
+    }
     if manifest.package_identifier.is_some() {
         let relative = spec.package;
         let boundary = if Path::new(relative).starts_with(spec.state) {
@@ -1059,13 +1209,18 @@ pub(crate) fn restore(
     let storage = StorageLease::acquire(environment, tool, false)?;
     let store = storage.root();
     finish_publication(&store)?;
-    let attempt = |fallback| stage_restore(environment, tool, &storage, fallback, deadline);
+    let attempt = |fallback| stage_restore(environment, tool, &storage, fallback, false, deadline);
     let (prepared, fallback) = match attempt(false) {
         Ok(prepared) => (prepared, false),
         Err(error)
             if matches!(
                 error.code(),
-                "needs_attention" | "command_failed" | "deadline_exceeded" | "cancelled"
+                "credential_key_unavailable"
+                    | "credential_unavailable"
+                    | "needs_attention"
+                    | "command_failed"
+                    | "deadline_exceeded"
+                    | "cancelled"
             ) =>
         {
             return Err(error);
@@ -1115,6 +1270,20 @@ fn install_prepared(
         &json!({"generation_identifier":manifest.generation_identifier}),
     )?;
     if recovering {
+        if let Some(file) = spec.credential
+            && tools::entry_exists(&environment.path("/root").join(file))?
+            && !same_credential(
+                tool,
+                &candidate.join(file),
+                &environment.path("/root").join(file),
+                true,
+            )?
+        {
+            return Err(ManagerError::Rejected(
+                "needs_attention",
+                "conflicting credentials after interrupted restore",
+            ));
+        }
         merge_recovery(&candidate, &environment.path("/root"), tool)?;
     }
     tools::transfer(

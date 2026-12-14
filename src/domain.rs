@@ -266,6 +266,8 @@ pub(crate) struct ToolSettings {
     pub(crate) defer_while_active: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) allow_root_recovery: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) encrypt_credentials: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) save_profile: Option<SaveProfile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -284,6 +286,7 @@ impl Default for ToolSettings {
             release_policy: ReleasePolicy::default(),
             defer_while_active: false,
             allow_root_recovery: false,
+            encrypt_credentials: false,
             save_profile: None,
             storage_path: None,
             enabled: false,
@@ -363,6 +366,7 @@ impl Settings {
         }
         for tool in Tool::ALL {
             crate::storage::validate_path(self.storage_path(tool))?;
+            crate::storage::check_overlap(self.storage_path(tool), crate::providers::STORE)?;
             if self.herdr_enabled {
                 crate::storage::check_overlap(self.storage_path(tool), crate::herdr::STORE)?;
             }

@@ -174,6 +174,7 @@ pub(crate) fn relocate(
     let _move_lock = jobs::lock_file(&environment.path("/run/ai-cli-manager/storage.lock"))?;
     let settings = environment.settings()?;
     storage::check_overlap(destination, crate::herdr::STORE)?;
+    storage::check_overlap(destination, crate::providers::STORE)?;
     for agent in Tool::ALL {
         storage::check_overlap(destination, settings.storage_path(agent))?;
     }
@@ -203,7 +204,8 @@ pub(crate) fn relocate(
                 "close active sessions before restoring another location",
             ));
         }
-        let (temporary, manifest, _) = stage_restore(environment, tool, &target, false, deadline)?;
+        let (temporary, manifest, _) =
+            stage_restore(environment, tool, &target, false, true, deadline)?;
         super::capture(environment, tool, deadline)?;
         if tools::active_tool(environment, tool)? {
             return Err(ManagerError::Rejected(
@@ -218,6 +220,7 @@ pub(crate) fn relocate(
             .tempdir_in(parent)
             .context("cannot reserve original RAM state")?
             .keep();
+        crate::credentials::revoke(&target.root())?;
         let moved = preserve_live(environment, tool, &held)?;
         let result = install_prepared(environment, tool, temporary, manifest, false, deadline)
             .and_then(|_| switch_path(environment, tool, destination, &target));

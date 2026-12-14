@@ -462,3 +462,86 @@ fn interrupted_selector_publication_repairs_previous_on_cold_boot() {
     assert_eq!(fs::read_link(store.join("current")).unwrap(), current);
     assert!(!store.join("publication.json").exists());
 }
+
+#[test]
+fn sealed_credentials_require_original_key_and_survive_failed_save() {
+    let f = prepared();
+    let config = f
+        .root()
+        .join("boot/config/plugins/ai-cli-manager/settings.json");
+    let mut settings: serde_json::Value =
+        serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    settings["claude"]["encrypt_credentials"] = true.into();
+    fs::write(config, settings.to_string()).unwrap();
+    let key = "run/ai-cli-manager/credentials.key";
+    let auth = "root/.claude/.credentials.json";
+    let data = r#"{"token":"private-fixture"}"#;
+    f.write(auth, data);
+    f.write(key, &"a".repeat(32));
+    fs::set_permissions(f.root().join(key), fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(backup(&f)["error_code"], "credential_key_unavailable");
+    fs::set_permissions(f.root().join(key), fs::Permissions::from_mode(0o600)).unwrap();
+    for _ in 0..2 {
+        let job = backup(&f);
+        assert_eq!(job["state"], "succeeded", "{job}");
+    }
+    let root = f.root().join("mnt/user/appdata/claude-code");
+    assert!(!root.join("current").join(auth).exists());
+    assert!(root.join("current/credential.aes").is_file());
+    let receipt = fs::read(root.join("authentication.json")).unwrap();
+    f.executable("bin/rsync", "#!/bin/sh\nexit 23\n");
+    assert_eq!(backup(&f)["state"], "failed");
+    assert_eq!(fs::read(root.join("authentication.json")).unwrap(), receipt);
+    f.executable("bin/rsync", "#!/bin/sh\nexec /usr/bin/rsync \"$@\"\n");
+    simulate_cold_boot(&f);
+    let restore = || f.wait(&f.json(&["restore", "--tool", "claude"]));
+    f.write(key, &"b".repeat(32));
+    assert_eq!(restore()["error_code"], "credential_unavailable");
+    assert!(!f.root().join("root/.claude-persist-restored").exists());
+    f.write(key, &"a".repeat(32));
+    let job = restore();
+    assert_eq!(job["state"], "succeeded", "{job}");
+    assert_eq!(fs::read_to_string(f.root().join(auth)).unwrap(), data);
+}
+
+#[test]
+fn disabling_encryption_after_key_loss_replaces_only_from_live_state() {
+    let f = prepared();
+    let config = f
+        .root()
+        .join("boot/config/plugins/ai-cli-manager/settings.json");
+    let mut settings: serde_json::Value =
+        serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    settings["claude"]["encrypt_credentials"] = true.into();
+    fs::write(&config, settings.to_string()).unwrap();
+    let key = "run/ai-cli-manager/credentials.key";
+    let auth = "root/.claude/.credentials.json";
+    f.write(auth, r#"{"account":"first"}"#);
+    f.write(key, &"a".repeat(32));
+    fs::set_permissions(f.root().join(key), fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(backup(&f)["state"], "succeeded");
+    fs::rename(f.root().join(key), f.root().join("held-key")).unwrap();
+    f.write(auth, r#"{"account":"second"}"#);
+    assert_eq!(backup(&f)["error_code"], "credential_key_unavailable");
+    settings["claude"]["encrypt_credentials"] = false.into();
+    fs::write(config, settings.to_string()).unwrap();
+    let job = backup(&f);
+    assert_eq!(job["state"], "succeeded", "{job}");
+    let store = f.root().join("mnt/user/appdata/claude-code");
+    let receipt: serde_json::Value =
+        serde_json::from_slice(&fs::read(store.join("authentication.json")).unwrap()).unwrap();
+    assert_eq!(
+        receipt["valid_for"],
+        serde_json::json!([fs::read_link(store.join("current"))
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()])
+    );
+    fs::rename(store.join("current"), store.join("lost-selector")).unwrap();
+    simulate_cold_boot(&f);
+    let job = f.wait(&f.json(&["restore", "--tool", "claude"]));
+    assert_eq!(job["state"], "succeeded", "{job}");
+    assert!(!f.root().join(auth).exists());
+}

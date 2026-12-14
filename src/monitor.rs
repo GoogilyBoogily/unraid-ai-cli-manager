@@ -193,6 +193,9 @@ struct Watches {
     descriptor: OwnedFd,
     home: i32,
     state: i32,
+    identity: Option<zeroize::Zeroizing<Vec<u8>>>,
+    database: Option<std::path::PathBuf>,
+    credential_parent: Option<i32>,
     launchers: i32,
 }
 
@@ -220,6 +223,11 @@ impl Watches {
         let launchers = watch(&root.join(".local/bin"))?;
         let directory = root.join(tool.persistence().state);
         let state = watch(&directory)?;
+        let credential_dir = tool
+            .persistence()
+            .credential
+            .and_then(|p| root.join(p).parent().map(std::path::Path::to_path_buf));
+        let mut credential_parent = (credential_dir.as_ref() == Some(&directory)).then_some(state);
         let mut pending = vec![directory.clone()];
         while let Some(parent) = pending.pop() {
             if stopped(environment) {
@@ -235,7 +243,10 @@ impl Watches {
                     if parent == directory && excluded(tool, entry.file_name().as_encoded_bytes()) {
                         continue;
                     }
-                    watch(&entry.path())?;
+                    let watched = watch(&entry.path())?;
+                    if credential_dir.as_ref() == Some(&entry.path()) {
+                        credential_parent = Some(watched);
+                    }
                     pending.push(entry.path());
                 }
             }
@@ -243,13 +254,26 @@ impl Watches {
         Ok(Self {
             descriptor,
             launchers,
+            database: tool
+                .persistence()
+                .credential
+                .filter(|_| tool == Tool::Opencode)
+                .map(|file| root.join(file)),
+            identity: tool
+                .persistence()
+                .credential
+                .filter(|_| tool == Tool::Opencode)
+                .and_then(|file| {
+                    crate::credentials::opencode_identity(&root.join(file), false).ok()
+                }),
+            credential_parent,
             home,
             state,
         })
     }
 
     fn changes(
-        &self,
+        &mut self,
         tool: Tool,
         pending: &mut Pending,
         now: Instant,
@@ -258,6 +282,7 @@ impl Watches {
         let mut buffer = [MaybeUninit::uninit(); 8192];
         let mut reader = inotify::Reader::new(&self.descriptor, &mut buffer);
         let mut dirty = false;
+        let mut credential_event = false;
         let mut urgent = false;
         let mut rebuild = false;
         for _ in 0..512 {
@@ -302,13 +327,16 @@ impl Watches {
             if tool.persistence().sqlite && sqlite_bookkeeping(name, event.events()) {
                 continue;
             }
-            urgent |= event.wd() == self.launchers
-                || (event.wd() == self.state
-                    && tool
-                        .persistence()
-                        .credential
-                        .and_then(|file| file.rsplit('/').next())
-                        .is_some_and(|file| file.as_bytes() == name));
+            urgent |= event.wd() == self.launchers;
+            credential_event |= Some(event.wd()) == self.credential_parent
+                && tool
+                    .persistence()
+                    .credential
+                    .and_then(|file| file.rsplit('/').next())
+                    .is_some_and(|file| {
+                        file.as_bytes() == name
+                            || (tool == Tool::Opencode && name == b"opencode.db-wal")
+                    });
             dirty = true;
             rebuild |= event.events().intersects(
                 ReadFlags::ISDIR
@@ -322,6 +350,15 @@ impl Watches {
         }
         if dirty || !reader.is_buffer_empty() {
             pending.change(now, profile, false);
+            if credential_event {
+                if let Some(path) = &self.database {
+                    let current = crate::credentials::opencode_identity(path, false).ok();
+                    urgent |= current != self.identity;
+                    self.identity = current;
+                } else {
+                    urgent = true;
+                }
+            }
             if urgent {
                 pending.expedited = Some(now);
             }
@@ -401,7 +438,7 @@ impl Agent {
         }
         self.retry = None;
         self.attempts = 0;
-        if let Some(watches) = &self.watches {
+        if let Some(watches) = &mut self.watches {
             match watches.changes(tool, &mut self.pending, now, profile) {
                 Ok(false) => {}
                 Ok(true) => self.watches = None,

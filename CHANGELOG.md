@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0 — Providers and authentication
+
+- Assign endpoints and models per agent. Use `ai-cli-manager launch` to select an assignment.
+- Queue a state save after native sign-in or logout. Require sign-in when recovered credentials cannot be confirmed.
+- Optionally encrypt new native credential saves and individual provider keys. OpenCode stores credentials and conversations together, so the entire database needs the key.
+
 ## 0.5.0 — OpenCode and Pi
 
 - Add optional OpenCode and Pi Coding Agent installations, state saves, update channels, terminal authentication guidance and exact session checks.

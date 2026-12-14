@@ -18,9 +18,9 @@ function ai_manager_request(array $request, bool $authenticated, string $method,
         'initialize' => ['tool', 'host_execution_opt_in'],
         'backup' => ['tool'], 'restore' => ['tool'], 'update' => ['tool'],
         'herdr' => ['choice', 'confirm'],
-        'test-notification' => [],
+        'test-notification' => [], 'providers' => ['payload'],
         'sessions' => ['tool', 'offset'],
-        'settings' => ['closed_session_days', 'diagnostics', 'storage_reserve_mib', 'ram_reserve_mib', 'ram_reserve_percent', 'upstream_enabled', 'release_policy', 'defer_while_active', 'allow_root_recovery', 'save_profile', 'inherit_profile', 'tool', 'enabled', 'automatic_updates', 'backup_interval_minutes'],
+        'settings' => ['closed_session_days', 'diagnostics', 'storage_reserve_mib', 'ram_reserve_mib', 'ram_reserve_percent', 'upstream_enabled', 'release_policy', 'defer_while_active', 'allow_root_recovery', 'encrypt_credentials', 'save_profile', 'inherit_profile', 'tool', 'enabled', 'automatic_updates', 'backup_interval_minutes'],
     ];
     if (!is_string($action) || !isset($fields[$action]) ||
         array_diff(array_keys($request), array_merge(['action', 'csrf_token'], $fields[$action]))) {
@@ -30,10 +30,17 @@ function ai_manager_request(array $request, bool $authenticated, string $method,
     if ($tool !== null && !in_array($tool, $action === 'status' ? ['claude', 'codex', 'opencode', 'pi', 'all'] : ['claude', 'codex', 'opencode', 'pi'], true)) {
         throw new InvalidArgumentException('Invalid tool');
     }
-    foreach (['upstream_enabled', 'defer_while_active', 'allow_root_recovery', 'enabled', 'automatic_updates', 'host_execution_opt_in'] as $field) {
+    foreach (['upstream_enabled', 'defer_while_active', 'allow_root_recovery', 'encrypt_credentials', 'enabled', 'automatic_updates', 'host_execution_opt_in'] as $field) {
         if (array_key_exists($field, $request) && !is_bool($request[$field])) {
             throw new InvalidArgumentException('Expected a boolean');
         }
+    }
+    if ($action === 'providers') {
+        $payload = $request['payload'] ?? null;
+        if (!is_array($payload) || !in_array($payload['operation'] ?? null, ['list','save','assign','disconnect','test','remove'], true)) {
+            throw new InvalidArgumentException('Invalid provider operation');
+        }
+        return ['arguments' => ['providers'], 'stdin' => json_encode($payload, JSON_THROW_ON_ERROR)];
     }
     if ($action === 'herdr') {
         if (($request['confirm'] ?? null) !== true || !in_array($request['choice'] ?? null, ['enable', 'disable'], true)) {
@@ -93,7 +100,7 @@ function ai_manager_request(array $request, bool $authenticated, string $method,
         if (isset($settings['backup_interval_minutes']) && !in_array($settings['backup_interval_minutes'], [5, 15, 30, 60], true)) {
             throw new InvalidArgumentException('Invalid backup interval');
         }
-        if ($tool === null && (isset($settings['upstream_enabled']) || isset($settings['defer_while_active']) || isset($settings['enabled']) || isset($settings['automatic_updates']))) {
+        if ($tool === null && (isset($settings['encrypt_credentials']) || isset($settings['upstream_enabled']) || isset($settings['defer_while_active']) || isset($settings['enabled']) || isset($settings['automatic_updates']))) {
             throw new InvalidArgumentException('Select a tool');
         }
         return ['arguments' => ['__internal', 'settings'], 'stdin' => json_encode($settings, JSON_THROW_ON_ERROR)];

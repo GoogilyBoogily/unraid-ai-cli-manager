@@ -262,6 +262,8 @@
     try {
       if (input.dataset.setting === 'allow_root_recovery' && input.checked &&
           !window.confirm('Allow automatic recovery as root? Review provider settings, project trust and extensions first. Pi has no built-in shell approval gate.')) return;
+      if (input.dataset.setting === 'encrypt_credentials' &&
+          !window.confirm(input.checked ? 'Encrypt future native credential saves? Keep the key off flash and supply it on every boot. Prior copies remain readable.' : 'Allow new saves to contain plaintext credentials?')) return;
       if (input.dataset.setting === 'upstream_enabled' && input.checked &&
           !window.confirm('Allow official releases for this agent? Automatic updates run at 04:00 when enabled. Releases may be untested on Unraid.')) return;
       if (input.dataset.reserve && !input.reportValidity()) return;
@@ -332,7 +334,77 @@
     });
     panel.querySelector('[data-page]').addEventListener('click', () => sessions(panel, 0));
   });
+  const providerField = name => document.getElementById('aim-' + name);
+  const providerResult = providerField('result');
+  let registry = {providers: {}, agents: {}};
+  function showAssignment() {
+    const agent = providerField('agent').value;
+    const current = registry.agents[agent];
+    providerField('assignment').textContent = current
+      ? [current.provider, registry.providers[current.provider].endpoint, current.model || registry.providers[current.provider].model,
+          current.encrypted ? 'Encrypted key' : current.has_key ? 'Private key file' : 'Keyless'].join(' · ')
+      : 'No assigned endpoint';
+    providerField('override').value = current?.model || '';
+    providerField('encrypt').checked = Boolean(current?.encrypted);
+    providerField('key').value = '';
+    providerField('models').replaceChildren();
+    providerResult.textContent = '';
+  }
+  function showEndpoint() {
+    const name = providerField('saved').value;
+    const saved = Object.hasOwn(registry.providers, name) ? registry.providers[name] : null;
+    providerField('name').value = name;
+    providerField('api').value = saved?.api || 'chat';
+    providerField('url').value = saved?.endpoint || '';
+    providerField('default').value = saved?.model || '';
+    providerField('key').value = '';
+  }
+  async function providerRequest(operation) {
+    const field = name => providerField(name).value.trim();
+    const tool = field('agent');
+    const name = field('saved');
+    const payload = {operation};
+    const controls = root.querySelectorAll('#aim-providers fieldset');
+    if (controls[0].disabled) return;
+    if (operation === 'save') Object.assign(payload, {name: field('name'), api: field('api'), endpoint: field('url'), model: field('default')});
+    if (operation === 'test' || operation === 'disconnect') payload.tool = tool;
+    if (operation === 'remove') payload.name = name;
+    if (operation === 'assign') {
+      if (!name) { providerResult.textContent = 'Select a saved provider first.'; return; }
+      const key = field('key') || null;
+      if (!window.confirm('Replace the assignment for ' + tool + ' with ' + registry.providers[name].endpoint +
+          (key ? ' and the new API key?' : ' without a key?'))) return;
+      providerField('key').value = '';
+      Object.assign(payload, {tool, provider: name, endpoint: registry.providers[name].endpoint, api: registry.providers[name].api, key, model: field('override') || null, encrypted: providerField('encrypt').checked, confirm: true});
+    }
+    if (operation === 'disconnect' || operation === 'remove') {
+      if (!window.confirm('Remove ' + (operation === 'remove' ? name : 'the assignment and key for ' + tool) + '?')) return;
+      if (operation === 'disconnect') payload.confirm = true;
+    }
+    controls.forEach(control => { control.disabled = true; });
+    try {
+      const result = await request({action: 'providers', payload});
+      if (operation === 'test') {
+        providerField('models').replaceChildren(...result.models.map(model => new Option(model, model)));
+        providerResult.textContent = 'Connected · ' + result.models.length + ' models · configured model ' + (result.listed ? 'listed' : 'not listed');
+        return;
+      }
+      registry = result;
+      const saved = providerField('saved');
+      saved.replaceChildren(new Option('New provider', ''), ...Object.keys(result.providers).map(id => new Option(id, id)));
+      saved.value = operation === 'save' ? payload.name : Object.hasOwn(registry.providers, name) ? name : '';
+      showEndpoint();
+      showAssignment();
+      if (operation !== 'list') providerResult.textContent = 'Saved.';
+    } catch (error) { providerResult.textContent = error.message; }
+    finally { controls.forEach(control => { control.disabled = false; }); }
+  }
+  providerField('saved').addEventListener('change', showEndpoint);
+  providerField('agent').addEventListener('change', showAssignment);
+  root.querySelectorAll('[data-provider]').forEach(button => button.addEventListener('click', () => providerRequest(button.dataset.provider)));
   root.querySelectorAll('[data-view]').forEach(tab => tab.addEventListener('click', () => {
+    providerField('key').value = '';
+    if (tab.dataset.view === 'Providers') providerRequest('list');
     root.querySelectorAll('[data-view]').forEach(other => other.setAttribute('aria-pressed', String(other === tab)));
     root.querySelectorAll('[data-panel]').forEach(panel => { panel.hidden = panel.dataset.panel !== tab.dataset.view; });
     root.querySelectorAll('[data-sessions]').forEach(panel => { panel.open = false; });

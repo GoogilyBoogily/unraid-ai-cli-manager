@@ -379,7 +379,7 @@ pub(super) fn verified(
     e: &Entry,
 ) -> Result<bool> {
     let live = env.path("/root").join(tool.persistence().state);
-    let saved = crate::generations::recovery_root(env, lease, tool)?;
+    let (saved, staging) = crate::generations::recovery_root(env, lease, tool)?;
     if !safe_policy(&live, tool)? || !safe_layers(env, tool, &e.cwd)? {
         return Err(INVALID_RECORD);
     }
@@ -395,7 +395,11 @@ pub(super) fn verified(
     {
         return Err(INVALID_RECORD);
     }
-    Ok(transcript_at(&saved, tool, id, &e.original, true)?
+    let transcripts = staging
+        .as_ref()
+        .map(|temp| temp.path().join(tool.persistence().state))
+        .unwrap_or(saved);
+    Ok(transcript_at(&transcripts, tool, id, &e.original, true)?
         && transcript(&live, tool, id, &e.original)?)
 }
 
