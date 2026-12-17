@@ -1,6 +1,7 @@
 #![cfg(feature = "test-support")]
 mod common;
 use common::Fixture;
+use std::os::unix::fs::PermissionsExt;
 
 const ENABLE: &[&str] = &["__internal", "herdr-worker", "enable"];
 const STORE: &str = "mnt/user/appdata/herdr-core";
@@ -46,9 +47,27 @@ while [ "$1" != "--output" ]; do shift; done
 echo corrupt > "$2"
 "#,
     );
+    let home = fixture.root().join("root");
+    std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o770)).unwrap();
+    assert!(!fixture.command(ENABLE).status.success());
+    assert_eq!(
+        fixture.json(&["status", "--json"])["herdr"]["error"],
+        "herdr_conflict"
+    );
+    std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert!(!fixture.command(ENABLE).status.success());
     let report = fixture.json(&["status", "--json"]);
     assert_eq!(report["herdr"]["enabled"], false);
     assert_eq!(report["herdr"]["error"], "integrity_failed");
     assert!(!fixture.root().join("run/ai-cli-manager/herdr/hc").exists());
+    let package = fixture.root().join("root/.ai-cli-manager/herdr");
+    assert!(!package.join("hc").exists());
+    std::fs::remove_dir(&package).unwrap();
+    std::os::unix::fs::symlink(fixture.root().join("bin"), &package).unwrap();
+    assert!(!fixture.command(ENABLE).status.success());
+    assert_eq!(
+        fixture.json(&["status", "--json"])["herdr"]["error"],
+        "herdr_conflict"
+    );
+    assert!(!fixture.root().join("bin/hc").exists());
 }

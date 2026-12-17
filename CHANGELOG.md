@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.9.1 — Unreleased
+## 0.9.2 — Unreleased
+
+- Run Herdr Core from private RAM under `/root` so startup works with a non-executable `/run`. Disable older Core instances before upgrading. Re-enable Core after the upgrade.
+
+## 0.9.1 — Development
 
 - Require per-agent permission for automatic Herdr recovery. After upgrading, review pending sessions and opt in under **Agents** to restore automatic recovery for Claude Code or Codex. Manual launches still work. Existing Pi and OpenCode permissions carry over.
 - Before downgrading, follow the [recovery permission instructions](docs/herdr-integration.md#recovery-permissions).

@@ -24,9 +24,11 @@ Read `ai-cli-manager status --tool all --json` and inspect `herdr`. The version 
 
 Use existing SSH access. From a trusted client run `hc machine add root@HOST` with the LAN or existing Tailscale hostname. Omit `--install`. For iPhone use the existing SSH connection. The managed `~/.local/bin/herdr-core connect` forwards to the private socket. The manager leaves ports, keys, access controls and client settings alone. **Anyone with access to this endpoint has a root shell.** Review [Core security](https://github.com/herdrdev/herdr-core/blob/master/docs/security.md) and [remote machines](https://github.com/herdrdev/herdr-core/blob/master/docs/machines.md).
 
+From 0.9.2, Core runs from `/root/.ai-cli-manager/herdr/hc` in private RAM. The manager stages the binary there, verifies its digest and restores it offline from the appdata cache after reboot. Keep `/run` mounted with `noexec`. The socket and process record stay there. If an older Core is running, close its terminals and disable it before upgrading, then re-enable it.
+
 The live home is `/run/ai-cli-manager/herdr/live`. Initial startup and orderly stop save identity, workspace documents and supported TOML settings to `/mnt/user/appdata/herdr-core/state.json`. The last distinct snapshot stays in `previous.json`. A power loss can lose changes since the last save. Runtime files including terminal launch instructions stay in RAM. A stale process record blocks automatic relaunch. Inspect the process and holders before attempting cleanup. Close active terminals before disabling, upgrading or uninstalling. Disable keeps the cache and state. Disable before downgrading to an older manager that cannot read the enabled setting.
 
-Run `HERDR_CORE_ARCHIVE=/path/to/herdr-core-linux-x86_64.tar.gz tests/herdr-core.sh` with bubblewrap, jq and user namespaces. The isolated fixture uses a local archive and no network. It exercises a disposable terminal. It never contacts a server.
+Run `HERDR_CORE_ARCHIVE=/path/to/herdr-core-linux-x86_64.tar.gz tests/herdr-core.sh` with bubblewrap, jq, util-linux and user namespaces. The isolated fixture uses a local archive and no network. It exercises a disposable terminal. It never contacts a server.
 
 ## First finding
 

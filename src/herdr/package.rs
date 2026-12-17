@@ -8,16 +8,55 @@ const INVALID: ManagerError = ManagerError::Rejected(
     "Core cache missing or invalid. Run Install from Settings",
 );
 
-pub(super) fn install(
-    env: &Environment,
-    base: &Path,
-    lease: &StorageLease,
-    online: bool,
-) -> Result<()> {
+// Unraid mounts /run noexec. Keep the verified binary on executable RAM
+// alongside the other manager-owned packages, separate from the socket.
+pub(super) fn executable(env: &Environment) -> PathBuf {
+    env.path("/root/.ai-cli-manager/herdr/hc")
+}
+
+fn prepare_directory(env: &Environment) -> Result<PathBuf> {
+    let mut path = env.path("/root");
+    let root = path
+        .symlink_metadata()
+        .context("cannot inspect root home")?;
+    if !root.is_dir()
+        || root.uid() != rustix::process::geteuid().as_raw()
+        || root.mode() & 0o022 != 0
+    {
+        return Err(CONFLICT);
+    }
+    for name in [".ai-cli-manager", "herdr"] {
+        path.push(name);
+        if tools::entry_exists(&path)? {
+            let meta = path
+                .symlink_metadata()
+                .context("cannot inspect Core package directory")?;
+            if !meta.is_dir() || meta.uid() != rustix::process::geteuid().as_raw() {
+                return Err(CONFLICT);
+            }
+        }
+        private_directory(&path)?;
+    }
+    if rustix::fs::statvfs(&path)
+        .map_err(io::Error::from)
+        .context("cannot inspect Core executable filesystem")?
+        .f_flag
+        .contains(rustix::fs::StatVfsMountFlags::NOEXEC)
+    {
+        return Err(ManagerError::Rejected(
+            "herdr_noexec",
+            "Core needs executable RAM under /root/.ai-cli-manager",
+        ));
+    }
+    Ok(path)
+}
+
+pub(super) fn install(env: &Environment, lease: &StorageLease, online: bool) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(25);
     let dl = Download { env, deadline };
     let cache = lease.root().join(CACHE);
-    let binary = base.join("hc");
+    let base = prepare_directory(env)?;
+    let binary = executable(env);
     let stage = tempfile::tempdir_in(base).context("cannot stage Core")?;
     let candidate = stage.path().join("herdr-core");
     if !online && tools::entry_exists(&binary)? {

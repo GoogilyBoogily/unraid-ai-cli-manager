@@ -16,7 +16,7 @@ pub(crate) fn running(env: &Environment) -> Result<Option<ProcessIdentity>> {
     }
     let exe = fs::read_link(format!("/proc/{}/exe", id.identifier))
         .context("cannot verify Core process")?;
-    if exe != control(env).join("hc") {
+    if exe != package::executable(env) {
         return Err(CONFLICT);
     }
     Ok(Some(id))
@@ -163,7 +163,7 @@ pub(super) fn start(env: &Environment) -> Result<std::process::Child> {
         drop(stream);
         return Err(CONFLICT);
     }
-    let mut child = Command::new(base.join("hc"))
+    let mut child = Command::new(package::executable(env))
         .arg("serve")
         .env_clear()
         .env("HOME", env.path("/root"))

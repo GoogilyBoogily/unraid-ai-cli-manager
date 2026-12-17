@@ -135,7 +135,7 @@ fn launch(env: &Environment, action: Action) -> Result<()> {
             }
         }
     }
-    package::install(env, &base, &lease, online)?;
+    package::install(env, &lease, online)?;
     state::restore(&base, &root, online)?;
     ready(env)?;
     // Cron refresh drains subprocesses, so finish it before spawning Core.

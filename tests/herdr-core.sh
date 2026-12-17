@@ -15,11 +15,19 @@ timeout 90 bwrap --unshare-all --uid 0 --gid 0 --die-with-parent --new-session \
   --ro-bind "$lab/manager" /manager \
   --ro-bind "$lab/recovery-agent" /agent \
   --ro-bind /etc/passwd /etc/passwd --ro-bind /etc/group /etc/group \
-  /bin/bash -seu <<'SCENARIO'
+  --cap-add CAP_SYS_ADMIN --cap-add CAP_SETPCAP /bin/bash -ec '
+    # Only this disposable namespace needs mount privileges. Drop them
+    # before running any manager, vendor or fixture code.
+    mkdir -p /tmp/fixture/run
+    mount -t tmpfs -o noexec,nosuid,nodev tmpfs /tmp/fixture/run
+    exec setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all /bin/bash -seu
+  ' <<'SCENARIO'
 set -o pipefail
 umask 077
 r=/tmp/fixture
 export AI_CLI_MANAGER_TEST_ROOT=$r
+findmnt -T "$r/run" -no OPTIONS | grep -qw noexec
+grep -Eq '^CapEff:[[:space:]]+0+$' /proc/self/status
 trap 'if test -f "$r/run/ai-cli-manager/shutdown-errors.json"; then cat "$r/run/ai-cli-manager/shutdown-errors.json"; fi' EXIT
 mkdir -p "$r"/{root,bin,mnt/user/appdata,var/log/plugins,proc,usr/local/sbin}
 echo ai-cli-manager-fixture-v1 > "$r/.ai-cli-manager-fixture"
@@ -47,6 +55,10 @@ status() {
     "$r/root/.local/bin/herdr-core" connect | jq -er '.result.pid'
 }
 pid=$(status)
+binary="$r/root/.ai-cli-manager/herdr/hc"
+test "$(readlink "/proc/$pid/exe")" = "$binary"
+test "$(stat -c %a "$binary")" = 700
+test ! -e "$core/hc"
 ln -s /bin/true "$r/bin/logger"
 cat >"$r/bin/notify" <<'NOTIFY'
 #!/bin/sh
@@ -80,7 +92,7 @@ await_active(){
  cat "$journal"
  exit 1
 }
-HC_SESSION=aim HC_SOCKET="$core/core.sock" "$core/hc" run --bg --name lab-agent --cwd "$r/project space" -- "$r/root/.local/bin/claude" >/dev/null
+HC_SESSION=aim HC_SOCKET="$core/core.sock" "$binary" run --bg --name lab-agent --cwd "$r/project space" -- "$r/root/.local/bin/claude" >/dev/null
 await_active
 session() { /manager session <<<"$1"; }
 session '{"action":"organize","tool":"claude","id":"abc-123","name":"Research","group":"Labs"}'
@@ -90,7 +102,7 @@ test "$(wc -l </tmp/launches)" -eq 1
 /manager __internal herdr-worker start
 test "$pid" = "$(status)"
 id=$(jq -er .identity.id "$store/state.json")
-HC_SESSION=aim HC_SOCKET="$core/core.sock" "$core/hc" run --bg --name disposable -- /bin/sleep 30 >/dev/null
+HC_SESSION=aim HC_SOCKET="$core/core.sock" "$binary" run --bg --name disposable -- /bin/sleep 30 >/dev/null
 if /manager __internal herdr-worker disable; then exit 1; fi
 test "$pid" = "$(status)"
 /manager __internal shutdown --budget-milliseconds 8000
@@ -98,11 +110,14 @@ jq -e '.records["abc-123"].intent=="pending"' "$journal"
 test ! -e "$core/server.json"
 test ! -e "$core/live"
 if compgen -G "$core/stopped-*" >/dev/null; then exit 1; fi
-mv "$core" "$r/old-runtime"
+mv "$core" "$r/run/old-runtime"
+mv "$binary" "$r/old-hc"
 mv "$r/bin/curl" "$r/offline"
 mv "$r/run/ai-cli-manager/stopping" "$r/stopped"
 /manager __internal herdr-worker start
 test "$pid" != "$(status)"
+cmp "$binary" "$r/old-hc"
+test "$(readlink "/proc/$(status)/exe")" = "$binary"
 test "$id" = "$(jq -er .id "$core/live/state/herdr-core/aim/core.json")"
 /manager __internal watchdog
 # Core is online. Let the monitor reconcile across multiple ticks with no opt-in.
