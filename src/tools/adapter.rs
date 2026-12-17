@@ -279,7 +279,7 @@ impl Tool {
             _ => self.name(),
         }
     }
-    pub(crate) fn requires_root_consent(self) -> bool {
+    pub(crate) fn requires_manual_launch_consent(self) -> bool {
         matches!(self, Self::Pi | Self::Opencode)
     }
     pub(crate) fn wrapped(self) -> bool {

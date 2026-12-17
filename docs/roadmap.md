@@ -42,7 +42,7 @@ Track interactive agents across Herdr, SSH, Unraid terminals and multiplexers. E
 
 Keep a RAM registry and journal lifecycle changes immediately under private appdata. Consolidate periodically. Record only needed identifiers, validated preferences, terminal mapping, cwd, intent and claims. Never journal prompts, credentials, arbitrary commands or environment dumps. Reconcile with committed conversation data and live processes before claiming a launch.
 
-Recover eligible conversations independently inside Herdr when ready. Default to automatic recovery with two concurrent launches spaced three seconds apart. Resume the exact ID in its original directory at an idle prompt. Never replay tasks. Preserve names and organization where supported and group new recoveries by project. Use existing titles without inference calls.
+Recover eligible conversations independently inside Herdr when ready. Require per-agent consent for automatic recovery with two concurrent launches spaced three seconds apart. Resume the exact ID in its original directory at an idle prompt. Never replay tasks. Preserve names and organization where supported and group new recoveries by project. Use existing titles without inference calls.
 
 Allow any accessible directory. Verify mounts and project identity where possible. Never create missing paths. Retry unavailable projects indefinitely with backoff capped at five minutes. Require confirmation for remaps. Preserve supported model and reasoning preferences within administrator policy. Require explicit authorization for elevated permissions.
 

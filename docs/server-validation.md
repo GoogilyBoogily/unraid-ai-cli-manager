@@ -128,3 +128,29 @@ On 2026-12-13 the operator compared [abf1e5d](https://github.com/GoogilyBoogily/
 The operator ran only preflight and status from the CI binary in temporary storage. Preflight passed. Both versions agreed on schema, settings, readiness, authentication status, recovery, session admission, hook health, versions, errors and policy. The new capability flags distinguished Codex daemon detection from Claude side-by-side activation. CLI process identities and settings and schedule checksums stayed unchanged. Installed cron matched the manager schedule. The operator removed the temporary files. BadDong still runs 0.1.5. Installation, UI rendering and lifecycle checks for 0.1.6 remain untested on Unraid.
 
 Both builds reported Claude ready and Codex needing attention. Codex had changed from 0.174.0 to 0.177.4 since the earlier trial. The standalone auto-update selector matched the current release instead of being empty. Both entries had modification times of 09:27 CST, before this comparison. The daemon preference and CLI startup and in-app checks remained disabled. The cause of the version change is unknown. Review the selection and update history before changing policy. The comparison did not restart any agents.
+
+## 0.9.0 Development hot upgrade
+
+On 2026-12-16 the supervised BadDong pilot upgraded from 0.1.5 to [db19940](https://github.com/GoogilyBoogily/unraid-ai-cli-manager/commit/db199402b740b48b932240a8c8d4e05911d838cc) through Plugin Manager on Unraid 7.4.1 x86_64. [Development run 49822111103](https://github.com/GoogilyBoogily/unraid-ai-cli-manager/actions/runs/49822111103) built the private draft. The downloaded SHA256SUMS digest matched the build log.
+
+| Item | SHA256 |
+| --- | --- |
+| SHA256SUMS | `8d1141d0fdf18514431c3fc772b5aebeedad91ad79b1ab556c374c12a63bf8db` |
+| Package | `995cf1fedb11509d5c37839cb0626499e6fd5f6b390fdbc60ed98c9186c555f9` |
+| Installed manifest | `f48ad48a2e66666f159038c6f427d30061e09331898e9f276639d28e8760785c` |
+
+Both binaries passed individual preflight for Claude Code 2.1.332 and Codex 0.177.4. OpenCode, Pi and Herdr stayed disabled. The installed binary, cached package and registered manifest matched the draft. The CLI and daemon process IDs and start times stayed unchanged. One Codex conversation remained running. The monitor watched both agents. Cron matched the watchdog and two save jobs. Both update schedules paused pending upstream review.
+
+The Codex selector warning cleared in a private mount namespace with only an empty standalone selector substituted. Initialize reapplied the policy on the adopted Codex installation. Other policy file hashes, migration journals and UserScripts schedule hashes stayed unchanged. Both agents saved format 4. A subsequent Codex save retained the empty selector. Claude reported ready. Codex reported restart required with no errors. The old CLI, helper and daemon remained running.
+
+Each private appdata root retains a verified `.rollback-0.1.5.*` copy of the two pre-upgrade format 3 generations, their packages and prior manager configuration. Preserve later state separately before any rollback. The old binary cannot load format 4.
+
+Independent Claude Opus 5.5 review passed the hot upgrade. The selector writer remains unknown. Recheck after 24 hours and after normal process restarts. Web UI rendering, live vendor suppression, reboot recovery, array lifecycle, rollback and public release remain open. No array events were triggered.
+
+## BadDong daemon restart on 2026-12-17
+
+At 13:19 CST, 28 hours and 32 minutes after the Codex repair, both update selectors were still empty with unchanged modification times. The daemon preference was off. The cached manager package matched the 0.9.0 digest above. Both tracked Codex sessions had ended. No interactive agents were running.
+
+The plain JSON probe through `codex app-server proxy` timed out. A WebSocket query over the private Unix control socket returned an empty `thread/loaded/list` immediately before the restart. The old daemon had no children. Its outbound connection showed no traffic for 50 seconds. At 13:21 CST, `codex app-server daemon restart` replaced the process. The CLI, managed package and running daemon all reported 0.177.4. The new daemon had no loaded threads. Both sessions stayed ended. The selectors stayed empty and the preference stayed off. Claude Code and Codex both accepted sessions. The policy restart warning cleared.
+
+This checks the daemon restart only. Interactive startup and request-level update suppression still need verification. Herdr stayed disabled on BadDong. The isolated desktop test in `tests/herdr-core.sh` passed with the pinned Core 0.1.23 archive and a fixture agent. No live array events ran.

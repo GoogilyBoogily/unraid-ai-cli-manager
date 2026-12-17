@@ -226,3 +226,34 @@ fn session_control_rejects_untrusted_arguments_and_missing_terminals() {
             .exists()
     );
 }
+
+#[test]
+fn recovery_permission_is_opt_in_and_independent_of_core() {
+    let f = Fixture::new();
+    f.mount();
+    f.manager_programs();
+    let args = &["__internal", "settings"];
+    let status = || f.json(&["status", "--tool", "all", "--json"]);
+    assert!(!input(&f, args, json!({"allow_root_recovery":true})));
+    for tool in ["claude", "codex", "opencode", "pi"] {
+        assert_eq!(
+            status()["tools"][tool]["root_recovery_consent_required"],
+            true
+        );
+        for allow in [true, false] {
+            assert!(input(
+                &f,
+                args,
+                json!({"tool":tool,"allow_root_recovery":allow})
+            ));
+            let report = status();
+            assert_eq!(report["herdr"]["enabled"], false);
+            for other in ["claude", "codex", "opencode", "pi"] {
+                assert_eq!(
+                    report["tools"][other]["root_recovery_consent_required"],
+                    other != tool || !allow
+                );
+            }
+        }
+    }
+}

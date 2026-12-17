@@ -266,7 +266,7 @@
     submitting++;
     try {
       if (input.dataset.setting === 'allow_root_recovery' && input.checked &&
-          !window.confirm('Allow automatic recovery as root? Review provider settings, project trust and extensions first. Pi has no built-in shell approval gate.')) return;
+          !window.confirm('Allow automatic recovery as root, including pending sessions? Review project trust, providers and extensions first. Pi has no built-in shell approval gate.')) return;
       if (input.dataset.setting === 'encrypt_credentials' &&
           !window.confirm(input.checked ? 'Encrypt future native credential saves? Keep the key off flash and supply it on every boot. Prior copies remain readable.' : 'Allow new saves to contain plaintext credentials?')) return;
       if (input.dataset.setting === 'upstream_enabled' && input.checked &&
@@ -553,7 +553,7 @@
       if (button.dataset.herdr) {
         const choice = button.dataset.herdr;
         const prompt = choice === 'enable'
-          ? 'Download and enable Herdr Core? Connected clients get root shell access.'
+          ? 'Download and enable Herdr Core? Connected clients get root shell access. Agents with recovery enabled may reopen pending sessions.'
           : 'Stop idle Core and disable startup? Saved state will be preserved.';
         if (!window.confirm(prompt)) return;
         await request({action: 'herdr', choice, confirm: true});

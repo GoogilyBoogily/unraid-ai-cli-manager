@@ -105,6 +105,12 @@ mv "$r/run/ai-cli-manager/stopping" "$r/stopped"
 test "$pid" != "$(status)"
 test "$id" = "$(jq -er .id "$core/live/state/herdr-core/aim/core.json")"
 /manager __internal watchdog
+# Core is online. Let the monitor reconcile across multiple ticks with no opt-in.
+sleep 5
+/manager status --json | jq -e '.monitor_running and .herdr.ready and .tools.claude.accepting_sessions and .tools.claude.root_recovery_consent_required'
+jq -e '.records["abc-123"].intent=="pending"' "$journal"
+test "$(wc -l </tmp/launches)" -eq 1
+echo '{"tool":"claude","allow_root_recovery":true}' | /manager __internal settings
 await_active
 test "$(wc -l </tmp/launches)" -eq 2
 grep -Fx '["--resume", "abc-123"]' /tmp/launches
@@ -135,6 +141,8 @@ stop_owned(){
 }
 jq -e '.records["abc-123"] | .alias=="Research" and .group=="Labs"' "$journal"
 stop_owned abc-123
+# Turning automatic recovery off leaves manual Resume and Create available.
+echo '{"tool":"claude","allow_root_recovery":false}' | /manager __internal settings
 session '{"action":"resume","tool":"claude","id":"abc-123","confirm":true}'
 await_active
 test "$(wc -l </tmp/launches)" -eq 4

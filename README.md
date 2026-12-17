@@ -36,7 +36,7 @@ Start an assigned session with `ai-cli-manager launch --tool codex` or substitut
 
 The per-agent checkbox protects new saves of the native credential file, including the whole OpenCode database. The provider checkbox separately protects the assigned API key in `/mnt/user/appdata/ai-cli-manager-providers/providers.json`. Both use AES-256-GCM. Live files remain usable in RAM. Earlier generations, arbitrary secrets in configuration and transcripts, and legacy copies retain their existing protection. Confirm a successful save before shutting down. Generation format 4 requires 0.6.0 or later. Avoid downgrading the manager over these saves.
 
-**0.4.0 adds [automatic recovery through optional Herdr Core](docs/herdr-integration.md).** Core remains disabled by default. Keep it disabled on production pending lifecycle validation. Enabling Core also enables automatic recovery of eligible interrupted sessions.
+**0.4.0 adds [automatic recovery through optional Herdr Core](docs/herdr-integration.md).** Core remains disabled by default. Keep it disabled on production pending lifecycle validation. From 0.9.1, automatic recovery is off by default for each agent, including Claude Code and Codex on upgrade. Review pending sessions before opting in under **Agents**. See [recovery permissions](docs/herdr-integration.md#recovery-permissions).
 
 **0.2.0 changes how releases are selected.** Existing installations keep monitoring and saving state. For each tool, open Agents, review the channel and automatic update setting, then enable **Allow vendor downloads after review**. Replace the legacy highest verified policy with a supported channel or a pin. Fresh installations default to stable releases with automatic updates enabled.
 
@@ -46,8 +46,8 @@ The per-agent checkbox protects new saves of the native credential file, includi
 
 | Agent | Session evidence | Provider and extension state | Automatic recovery |
 | --- | --- | --- | --- |
-| Claude Code | Hook and project JSONL | Native settings, credentials and plugins | Eligible with Core and safe permissions |
-| Codex | Trusted hook and rollout JSONL | Native config, authentication and SQLite | Requires safe permissions, no unrestricted host execution |
+| Claude Code | Hook and project JSONL | Native settings, credentials and plugins | Requires root consent and safe permissions |
+| Codex | Trusted hook and rollout JSONL | Native config, authentication and SQLite | Requires root consent and safe permissions, no unrestricted host execution |
 | OpenCode 2.5.1 | TUI route and SQLite session ID | Private XDG profile, plugins and active credential record | Separate root consent, original directory only |
 | Pi 1.10.0 | Extension and unique version 3 session header | Agent settings, models, auth and extensions | Separate root consent, original directory only |
 
@@ -96,7 +96,7 @@ The default reserves are 5 GiB of storage and the larger of 1 GiB or 5% of RAM. 
 
 Codex may show **Needs attention** because earlier builds did not manage the daemon’s own updater. Review the live configuration and any legacy schedules before using **Initialize/Adopt** to repair policy. This sets `updater.autoUpdateEnabled` to false in `/root/.codex/app-server-daemon/settings.json` even before the first daemon start. It preserves other preferences and existing administrator restrictions. Manager scheduling remains independent. Finish active work before any manual restart. Only server-approved versions without pending restarts qualify for verified status.
 
-See the [updater evidence](docs/upstream-contracts.md) and [Herdr recovery plan](docs/herdr-integration.md). Herdr is not bundled or started.
+See the [updater evidence](docs/upstream-contracts.md) and [Herdr recovery plan](docs/herdr-integration.md). The manager downloads Core only when you enable it.
 
 ## When state gets saved
 

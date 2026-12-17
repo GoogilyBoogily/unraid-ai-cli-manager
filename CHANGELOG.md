@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.1 — Unreleased
+
+- Require per-agent permission for automatic Herdr recovery. After upgrading, review pending sessions and opt in under **Agents** to restore automatic recovery for Claude Code or Codex. Manual launches still work. Existing Pi and OpenCode permissions carry over.
+- Before downgrading, follow the [recovery permission instructions](docs/herdr-integration.md#recovery-permissions).
+
 ## 0.9.0 — Distribution candidate
 
 - Compare independent builds and record tool versions, source commit and digests.

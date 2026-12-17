@@ -137,8 +137,9 @@ Icon="terminal"
 <option value="verified_only" disabled>Legacy policy · choose a channel</option>
 <option value="pin">Pin a version…</option>
 </select></label>
+<label><input type="checkbox" data-setting="allow_root_recovery"> Allow Herdr to automatically resume interrupted sessions as root.</label>
 <?php if (in_array($tool, ['pi', 'opencode'], true)): ?>
-<label><input type="checkbox" data-setting="allow_root_recovery"> Allow Herdr to resume interrupted sessions as root. Trusted extensions can run at startup.</label>
+<p>This permission also allows manual launches through Herdr. Trusted extensions can run at startup.</p>
 <?php endif; ?>
 <label><input type="checkbox" data-setting="encrypt_credentials"> Encrypt native credentials in new saves (includes the OpenCode database)</label>
 <p>Supply the same private 32-byte file at <code>/run/ai-cli-manager/credentials.key</code> before restore on every boot. Losing it blocks encrypted restores, including OpenCode conversations. Earlier copies remain unchanged.</p>
@@ -212,7 +213,7 @@ Icon="terminal"
 <details open data-panel="Herdr" hidden>
   <summary>Herdr Core</summary>
   <p data-core-status role="status">Checking Core…</p>
-  <p>Desktop preview. Wait for lifecycle validation before production use. Core starts after enabled agents accept sessions. Eligible interrupted sessions resume automatically. Review uncertain sessions in Sessions.</p>
+  <p>Desktop preview. Wait for lifecycle validation before production use. Core starts after enabled agents accept sessions. Automatic recovery requires permission for each agent under Agents. Enabling it can reopen pending sessions. Review uncertain sessions in Sessions.</p>
   <p>Only connect trusted clients. Herdr terminals run as root. Use an existing SSH connection to root@HOST with your server’s LAN or Tailscale address. In Herdr use <code>hc machine add root@HOST</code> without installing another copy.</p>
   <button type="button" data-herdr="enable" disabled>Install and enable</button>
   <button type="button" data-herdr="disable" disabled>Disable</button>

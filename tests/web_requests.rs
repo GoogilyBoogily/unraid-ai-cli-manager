@@ -359,8 +359,8 @@ fn core_only_accepts_confirmed_enable_and_disable() {
 }
 
 #[test]
-fn new_agent_recovery_consent_is_explicit_and_scoped() {
-    for tool in ["opencode", "pi"] {
+fn recovery_consent_is_explicit_and_scoped() {
+    for tool in ["opencode", "pi", "codex", "claude"] {
         let update = validate(
             json!({"action":"update","tool":tool,"csrf_token":"expected"}),
             true,
@@ -382,8 +382,10 @@ fn new_agent_recovery_consent_is_explicit_and_scoped() {
     }
     for (tool, value) in [
         ("pi", json!("yes")),
-        ("codex", json!(true)),
-        ("claude", json!(true)),
+        ("codex", json!(1)),
+        ("claude", json!("true")),
+        ("all", json!(true)),
+        ("unknown", json!(true)),
     ] {
         assert_eq!(
             validate(

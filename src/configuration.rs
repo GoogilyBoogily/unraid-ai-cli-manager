@@ -415,12 +415,6 @@ pub(crate) fn save_settings(environment: &Environment, change: SettingsChange) -
             selected.encrypt_credentials = enabled;
         }
         if let Some(consent) = change.allow_root_recovery {
-            if !tool.requires_root_consent() {
-                return Err(ManagerError::Rejected(
-                    "invalid_settings",
-                    "unsupported recovery consent",
-                ));
-            }
             selected.allow_root_recovery = consent;
         }
         if let Some(defer) = change.defer_while_active {

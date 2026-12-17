@@ -129,7 +129,7 @@ fn ready(env: &Environment, tool: Tool) -> Result<ProcessIdentity> {
         || report["accepting_sessions"] != true
         || report["session_warning"] != false
         || report["session_recovered"] != false
-        || (tool.requires_root_consent() && !settings.tool(tool).allow_root_recovery)
+        || (tool.requires_manual_launch_consent() && !settings.tool(tool).allow_root_recovery)
         || jobs::active(env, tool)?
         || env.stopping()
     {

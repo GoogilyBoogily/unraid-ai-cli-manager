@@ -231,6 +231,19 @@ pub(super) fn claim(
         .filter(|p| evidence::label(p))
         .unwrap_or("project");
     let mut params = json!({"argv":resume(env,tool,id,e)?,"cwd":cwd,"name":terminal,"labels":{"aim":terminal,"project":project},"bg":true,"keep":false,"no_notify":true});
+    // Settings saves take this same lock. A revoked opt-in must leave the
+    // pending entry unclaimed, even if evidence checks began before the save.
+    let _admission = jobs::lock_file(&env.path("/run/ai-cli-manager/admission.lock"))?;
+    let settings = env.settings()?;
+    let agent = settings.tool(tool);
+    if !settings.herdr_enabled
+        || !agent.enabled
+        || !agent.initialized
+        || env.stopping()
+        || ((!explicit || tool.requires_manual_launch_consent()) && !agent.allow_root_recovery)
+    {
+        return Ok(false);
+    }
     let e = reg.data.records.get_mut(id).ok_or(INVALID_RECORD)?;
     if let Some(title) = &e.title {
         params["labels"]["title"] = json!(title);
@@ -245,7 +258,6 @@ pub(super) fn claim(
     e.next = 0;
     e.delay = 0;
     reg.save()?;
-    let _admission = jobs::lock_file(&env.path("/run/ai-cli-manager/admission.lock"))?;
     if env.stopping()
         || untracked(env, tool, id, &current_boot, reg)?
         || evidence::project(env, &reg.data.records[id].cwd)?
@@ -365,7 +377,7 @@ fn advance(env: &Environment, summary: &mut crate::diagnostics::RecoverySummary)
     let status = crate::operations::status(env, ToolSelection::All)?;
     for (tool, id) in candidates {
         let report = &status["tools"][tool.name()];
-        if tool.requires_root_consent() && !settings.tool(tool).allow_root_recovery {
+        if !settings.tool(tool).allow_root_recovery {
             continue;
         }
         if report["accepting_sessions"] != true

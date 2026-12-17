@@ -318,7 +318,7 @@ fn tool_status(
         .path(format!("/run/ai-cli-manager/{}-session-error", tool.name()))
         .exists();
     let mut report = json!({
-        "root_recovery_consent_required":tool.requires_root_consent() && !setting.allow_root_recovery,
+        "root_recovery_consent_required":!setting.allow_root_recovery,
         "session_recovered":environment.path(format!("/run/ai-cli-manager/{}-index-recovered",tool.name())).exists(),
         "session_warning":session_warning || environment.path(format!("/run/ai-cli-manager/{}-index-invalid",tool.name())).exists(),
         "readiness":readiness,"operational":operational,"operation":operation,

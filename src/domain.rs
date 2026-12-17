@@ -378,12 +378,6 @@ impl Settings {
             if let Some(source) = &selected.skillshare {
                 source.validate(self)?;
             }
-            if selected.allow_root_recovery && !tool.requires_root_consent() {
-                return Err(ManagerError::Rejected(
-                    "invalid_settings",
-                    "unsupported recovery consent",
-                ));
-            }
             if selected.ram_reserve_percent > 100 {
                 return Err(ManagerError::Rejected(
                     "invalid_settings",
