@@ -1,6 +1,8 @@
 Desktop preview for server review. Don't publish this draft as a supported beta yet.
 
-Core uses private executable RAM under `/root`. Close managed terminals and disable older Core instances before upgrading. Review pending sessions before opting in to automatic recovery under Agents. Claude and Codex default to manual recovery.
+0.9.3 fixes a hang during the Herdr SSH handshake. Close managed terminals before upgrading. The manager restarts idle Core during the upgrade. Clients may need to reconnect.
+
+Core uses private executable RAM under `/root`. If upgrading from before 0.9.2, disable Core first. Review pending sessions before opting in to automatic recovery under Agents. Claude and Codex default to manual recovery.
 
 Run the extracted manager with `preflight --tool all --json` before adoption. The Rust manager saves state through filesystem monitoring, agent hooks and scheduled checks. It validates SQLite snapshots and complete standalone packages, tracks session metadata and reports readiness and pending restarts. Package upgrades verify SHA256 before pausing work.
 

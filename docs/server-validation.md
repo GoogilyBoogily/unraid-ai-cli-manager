@@ -154,3 +154,17 @@ At 13:19 CST, 28 hours and 32 minutes after the Codex repair, both update select
 The plain JSON probe through `codex app-server proxy` timed out. A WebSocket query over the private Unix control socket returned an empty `thread/loaded/list` immediately before the restart. The old daemon had no children. Its outbound connection showed no traffic for 50 seconds. At 13:21 CST, `codex app-server daemon restart` replaced the process. The CLI, managed package and running daemon all reported 0.177.4. The new daemon had no loaded threads. Both sessions stayed ended. The selectors stayed empty and the preference stayed off. Claude Code and Codex both accepted sessions. The policy restart warning cleared.
 
 This checks the daemon restart only. Interactive startup and request-level update suppression still need verification. Herdr stayed disabled on BadDong. The isolated desktop test in `tests/herdr-core.sh` passed with the pinned Core 0.1.23 archive and a fixture agent. No live array events ran.
+
+## BadDong 0.9.2 Development pilot
+
+On 2026-12-17, BadDong upgraded from 0.9.0 directly to [0.9.2](https://github.com/GoogilyBoogily/unraid-ai-cli-manager/commit/b5522c66a9ee6a6d111da839bbee8a716ef3cebc) through Plugin Manager on Unraid 7.4.1. The 0.9.1 desktop reproduction failed to execute Core on a non-executable `/run`. The 0.9.2 isolated test passed with that mount policy and verified offline restoration after removing the RAM binary.
+
+The private [Development run](https://github.com/GoogilyBoogily/unraid-ai-cli-manager/actions/runs/50142067755) verified a clean rebuild. The downloaded SHA256SUMS digest matched the log at `5227b3b9d26bf5872158187270ca84bc55ef3c79fa4c60e2437c5143dc88a3a5`. The installed package, manifest, executable and dashboard files matched the draft. The [main desktop check](https://github.com/GoogilyBoogily/unraid-ai-cli-manager/actions/runs/50142069783) initially returned null for the Codex approved versions list in `legacy_automatic_updates_wait_for_review_and_keep_saving`. The same commit passed 30 focused local runs and the full CI rerun. Investigate the intermittent failure before promotion.
+
+Claude Code 2.1.332 and Codex 0.177.4 passed individual preflight and accepted sessions. Combined preflight reported missing packages only for disabled OpenCode and Pi. The daemon identity, launcher targets, executable hashes, tracked sessions, schedules and migration journals stayed unchanged. The existing Codex executable owner was UID 1001 behind a root-only home. Review ownership separately.
+
+Only `herdr_enabled` changed in manager settings. All four agents required recovery consent before and after activation. Core 0.1.23 ran from private RAM with the pinned executable digest. Separate SSH connector requests reached the same process and reported zero live terminals. No Core network listener appeared. The root-only socket and saved identity matched the running service. The host reported no local Tailscale interface. Independent Claude Opus 5.5 review passed.
+
+The 0.9.0 package remains on flash. The private `.rollback-0.9.0.*` directory in Claude appdata holds its manifest, settings, schedule and prior launcher directory mode. Before rollback, close managed terminals and disable Core. Restore the recorded mode of `/root/.local/bin` (0755 before activation, 0700 afterward) after verifying ownership and contents. Keep `/root` private.
+
+Desktop and phone connections, live conversation recovery, array lifecycle, cold boot and rollback remain unverified. No array events ran.

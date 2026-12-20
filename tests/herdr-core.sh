@@ -55,6 +55,18 @@ status() {
     "$r/root/.local/bin/herdr-core" connect | jq -er '.result.pid'
 }
 pid=$(status)
+# A real client waits for replies without closing stdin. Use pipes on both
+# sides, just as sshd does, and bound the entire relay even on a stalled read.
+coproc LINK { exec timeout 10 "$r/root/.local/bin/herdr-core" connect; }
+link_pid=$LINK_PID
+input=${LINK[1]}
+for id in 21 22; do
+  printf '{"jsonrpc":"2.0","method":"server.status","params":{},"id":%s}\n' "$id" >&"$input"
+  read -r -t 3 reply <&"${LINK[0]}"
+  jq -e --argjson id "$id" --argjson pid "$pid" '.id==$id and .result.pid==$pid' <<<"$reply"
+done
+exec {input}>&-
+wait "$link_pid"
 binary="$r/root/.ai-cli-manager/herdr/hc"
 test "$(readlink "/proc/$pid/exe")" = "$binary"
 test "$(stat -c %a "$binary")" = 700

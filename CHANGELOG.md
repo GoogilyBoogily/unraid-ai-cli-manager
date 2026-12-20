@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.9.2 — Unreleased
+## 0.9.3 — Development
+
+- Fix a hang in the Herdr SSH connector when a client waits for a reply while keeping its input stream open. Verify two requests over the same connection.
+
+## 0.9.2 — Development
 
 - Run Herdr Core from private RAM under `/root` so startup works with a non-executable `/run`. Disable older Core instances before upgrading. Re-enable Core after the upgrade.
 

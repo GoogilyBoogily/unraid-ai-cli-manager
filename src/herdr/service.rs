@@ -136,6 +136,24 @@ pub(super) fn unlink(env: &Environment) -> Result<()> {
     Ok(())
 }
 
+// io::copy can splice in both directions on Linux. With SSH pipes, a
+// pending socket read can hold the output pipe while sshd waits to read
+// it, preventing sshd from forwarding the next request.
+fn relay(mut from: impl Read, mut to: impl Write) -> io::Result<()> {
+    let mut buffer = [0; 32 * 1024];
+    loop {
+        match from.read(&mut buffer) {
+            Ok(0) => return Ok(()),
+            Ok(n) => {
+                to.write_all(&buffer[..n])?;
+                to.flush()?;
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 pub(crate) fn connect(env: &Environment) -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args != ["connect"] && args != ["connect", "--session", "aim"] {
@@ -148,12 +166,15 @@ pub(crate) fn connect(env: &Environment) -> Result<()> {
     let mut stream = endpoint(env, &running(env)?.ok_or(CONFLICT)?)?;
     drop(lock);
     let mut input = stream.try_clone().context("cannot open Core stream")?;
-    thread::spawn(move || {
-        let _ = io::copy(&mut io::stdin().lock(), &mut input);
-        let _ = input.shutdown(std::net::Shutdown::Write);
-    });
-    io::copy(&mut stream, &mut io::stdout().lock()).context("Core connection closed")?;
-    Ok(())
+    thread::Builder::new()
+        .spawn(move || {
+            if relay(io::stdin().lock(), &mut input).is_err() {
+                std::process::exit(1);
+            }
+            let _ = input.shutdown(std::net::Shutdown::Write);
+        })
+        .context("cannot start Core input relay")?;
+    relay(&mut stream, io::stdout().lock()).context("Core connection closed")
 }
 
 pub(super) fn start(env: &Environment) -> Result<std::process::Child> {
