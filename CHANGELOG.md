@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.5 — Development
+
+- Show session history immediately and group launch options under New session.
+- Move Skillshare to its own tab. Install the CLI once and reuse a saved source with separate approval for each agent.
+
 ## 0.9.4 — Development
 
 - Simplify the Unraid overview and group agent settings, session details and storage actions.

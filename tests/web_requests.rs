@@ -495,3 +495,35 @@ fn restricted_mode_only_reaches_supported_launches_as_a_boolean() {
         assert_eq!(submit(tool, action, json!(true))["rejected"], true);
     }
 }
+
+#[test]
+fn dashboard_exposes_session_history_and_one_shared_skillshare_installer() {
+    let page = Command::new(std::env::var("AI_CLI_MANAGER_PHP").unwrap_or_else(|_| "php".into()))
+        .args(["-n", "unraid/CommandLineTools.page"])
+        .output()
+        .unwrap();
+    assert!(page.status.success());
+    let html = String::from_utf8(page.stdout).unwrap();
+    assert_eq!(html.matches("data-view=\"Skillshare\"").count(), 1);
+    assert_eq!(html.matches("data-install-skills").count(), 1);
+    assert!(!html.contains("data-sync=\"install\""));
+    for tool in ["claude", "codex", "opencode", "pi"] {
+        let card = |attribute: &str| {
+            html.split_once(&format!("fieldset data-{attribute}=\"{tool}\""))
+                .unwrap()
+                .1
+                .split_once("</fieldset>")
+                .unwrap()
+                .0
+        };
+        let agent = card("tool");
+        let (_, sessions) = agent.split_once("<div data-sessions").unwrap();
+        let (launch, history) = sessions.split_once("</details>").unwrap();
+        assert!(launch.contains("data-new") && launch.contains("data-create"));
+        assert!(history.contains("data-rows"));
+        let skills = card("skillshare");
+        for control in ["data-reuse", "data-review", "data-sync=\"trust\""] {
+            assert!(skills.contains(control));
+        }
+    }
+}

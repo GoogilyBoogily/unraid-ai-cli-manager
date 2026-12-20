@@ -6,17 +6,17 @@ One Unraid plugin for root's host-native Claude Code, Codex, OpenCode and Pi Cod
 
 **Pilot build. Server validation is in progress.** Installation and adoption have been exercised on one Unraid 7.4.1 host. The package targets x86_64 Unraid 7.3.4 through major version 7. Unraid 8 and prerelease OS versions are excluded. Compatibility bounds aren't a claim that every accepted version has been tested.
 
-## Dashboard in 0.9.4
+## Dashboard in 0.9.5
 
-Open **Settings → AI Agent Manager**. Overview shows state readiness and save activity. Expand **Details and sign-in** to check local credentials or **Restore and manage versions** for rollback. Use **Agents** for per-tool policy, **Herdr** for Core, **Settings** for global timing, retention and Skillshare, and **Diagnostics** for alerts and job results.
+Open **Settings → AI Agent Manager**. Overview shows state readiness and save activity. Expand **Details and sign-in** to check local credentials or **Restore and manage versions** for rollback. Use **Agents** for per-tool policy, **Herdr** for Core, **Skillshare** for shared skills and instructions, **Settings** for global timing and retention, and **Diagnostics** for alerts and job results.
 
-In **Sessions**, expand an agent and enter an absolute, existing project directory without symlinks. Start runs the managed launcher as root with native credentials. The page selects [restricted launches](docs/herdr-integration.md#restricted-launches) by default for Claude and Codex. Check project trust and billing first. Use Herdr for interaction. A new terminal appears in the session list after the agent reports its ID. Until then, check Herdr before starting another.
+In **Sessions**, initialized agents show their recent history immediately. Expand a project for details and clipboard actions. To launch another conversation, choose **New session** and enter an absolute, existing project directory without symlinks. Start runs the managed launcher as root with native credentials. The page selects [restricted launches](docs/herdr-integration.md#restricted-launches) by default for Claude and Codex. Check project trust and billing first. Use Herdr for interaction. A new terminal appears in the session list after the agent reports its ID. Until then, check Herdr before starting another.
 
 Rename and group change private manager metadata. Groups sort within each page. Stop requires confirmation and a matching managed terminal, process and boot. It can lose unsaved work. Resume a closed session or retry a pending or uncertain session only after checking Herdr for existing work. Both require a matching saved and live transcript. Retry never sends the previous task. Recovery journal v2 reads v1 records. Older builds cannot read v2 journals or the new diagnostic settings. Preserve the prior settings and journals before upgrading. A downgrade requires restoring those matching copies with the manager stopped. Review any sessions started since the upgrade manually.
 
-## Skillshare in 0.7.0
+## Skillshare
 
-[Skillshare](docs/skillshare.md) is optional and starts disabled. Install the shared CLI from **Settings → AI Agent Manager → Settings → Skillshare**, then approve a mounted source separately for each initialized agent. Use **Review every change** to require approval before applying new content. Local edits always require a decision.
+[Skillshare](docs/skillshare.md) is optional and starts disabled. Install the shared CLI from **Settings → AI Agent Manager → Skillshare**, then approve a mounted source separately for each initialized agent. Use **Review every change** to require approval before applying new content. Local edits always require a decision.
 
 ## Providers and authentication in 0.6.0
 
@@ -196,13 +196,14 @@ The dashboard shows the latest 32 job events per tool in RAM. Optional persisten
 
 ### Session metadata
 
-In Sessions, expand **Sessions and recovery** or run `ai-cli-manager sessions --tool claude --offset 0 --json`. Use `codex` for Codex. Each request lists up to 20 sessions, newest observation first. Treat IDs and working directories as private. The normal status response and job diagnostics omit them.
+Open **Sessions** or run `ai-cli-manager sessions --tool claude --offset 0 --json`. Use `codex` for Codex. Each request returns up to 20 sessions, newest observation first. The dashboard puts running and resuming sessions first on each page, followed by pending and review items. Treat IDs and working directories as private. The normal status response and job diagnostics omit them.
 
 A hook records the session ID, first observed directory, activity time and state in a private RAM index. A boot ID and process identity help distinguish running sessions from interrupted ones. Each agent’s regular save includes the index. **Save State** saves the entire agent. Changes since the last successful save can be lost on power failure.
 
 | State | Meaning |
 | --- | --- |
 | Running | The recorded agent process still exists on this boot. A shared host process can outlive a conversation. |
+| Resuming | A Codex client requested this ID in the original directory. The manager has not confirmed that the conversation loaded. |
 | Interrupted | An open record survived a reboot or the observed process exited without an end hook. |
 | Unconfirmed | No agent ancestor could be verified. Check your terminal. |
 | Closed | Claude reported clear, resume, logout or prompt exit. |

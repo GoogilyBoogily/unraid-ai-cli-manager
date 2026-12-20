@@ -37,16 +37,24 @@ Icon="terminal"
 #ai-cli-manager [data-review] {white-space:pre-wrap;overflow-wrap:anywhere;max-height:15em;overflow:auto}
 #ai-cli-manager :is([data-notices],[data-refresh-error]:not(:empty),#manager-message:not(:empty)) {border-left:3px solid var(--accent);background:var(--wash);padding:.65em .8em;white-space:pre-line;margin-bottom:.8em}
 #ai-cli-manager [data-events] {max-height:20em;overflow:auto}
+#ai-cli-manager .aim-between {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5em}
+#ai-cli-manager [data-rows] article {padding:1em 0}
+#ai-cli-manager [data-rows] details {border:none;padding:.35em 0}
+#ai-cli-manager [data-rows] summary {font-weight:normal}
+#ai-cli-manager [data-rows] summary strong {font-weight:bold}
+#ai-cli-manager [data-rows] time {font-size:.9em;opacity:.8}
+#ai-cli-manager [data-sync-state] {white-space:pre-line}
+#ai-cli-manager [data-review]:not(:empty) {background:var(--wash);padding:.75em;border-left:3px solid var(--accent)}
 @media(max-width:850px) {
  #ai-cli-manager .aim-tools {grid-template-columns:minmax(0,1fr)}
- #ai-cli-manager nav[aria-label] {display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+ #ai-cli-manager nav[aria-label] {display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
  #ai-cli-manager button[data-view] {padding:.65em 0;font-size:.9em}
  #ai-cli-manager .aim-pilot {margin-left:0}
  #ai-cli-manager fieldset {padding:.8em}
 }
 </style>
 <nav aria-label="Manager views">
-<?php foreach (['Overview','Agents','Sessions','Herdr','Providers','Storage','Settings','Diagnostics'] as $view): ?>
+<?php foreach (['Overview','Agents','Sessions','Herdr','Providers','Skillshare','Storage','Settings','Diagnostics'] as $view): ?>
 <button type="button" data-view="<?=$view?>" aria-pressed="<?=$view === 'Overview' ? 'true' : 'false'?>"><?=$view?></button>
 <?php endforeach; ?>
 </nav>
@@ -71,33 +79,50 @@ Icon="terminal"
 <p>Zero keeps only open and interrupted sessions. Retention never deletes conversations.</p>
 </fieldset>
 </div>
-<details data-panel="Settings" hidden><summary>Skillshare</summary>
-<p>Skillshare reads a mounted source and copies skills into selected agents. Keep this folder private. Anyone who can edit it can change instructions for agents running as root. The manager never publishes changes.</p>
+<section data-panel="Skillshare" hidden>
+<div class="aim-summary">
+<strong data-cli-state>Checking Skillshare…</strong>
+<span data-sync-summary></span>
+<button type="button" data-install-skills disabled>Install shared CLI</button>
+</div>
+<p>Copy skills and instructions from a private mounted folder. The server only reads the source. Start a new session to use changes.</p>
+<details><summary>Prepare a trusted source</summary>
+<p>Use a root-owned folder such as <code>/mnt/user/appdata/team-skills</code>. Keep it private. Anyone who can edit it can change instructions for agents running as root.</p>
+<p>Put a stable identifier such as <code>team-skills-01</code> in <code>source-id</code>. Add skills under <code>skills/NAME/SKILL.md</code> or instructions under <code>extras/claude/instructions.md</code> and <code>extras/codex/instructions.md</code>.</p>
+</details>
+<p data-inactive-agents hidden></p>
 <div class="aim-tools">
 <?php foreach (['claude'=>'Claude Code','codex'=>'Codex','opencode'=>'OpenCode','pi'=>'Pi Coding Agent'] as $agent=>$label): ?>
 <fieldset data-skillshare="<?=$agent?>">
 <legend><?=$label?></legend>
+<div class="aim-health"><span data-sync-badge>Checking…</span></div>
 <p data-sync-state role="status"></p>
-<label>Source directory <input data-source maxlength="512" placeholder="/mnt/user/appdata/team-skills"></label>
-<label>Identity from source-id <input data-identity maxlength="96"></label>
-<label><input type="checkbox" data-strict> Review every change</label>
-<label><input type="checkbox" data-manual> Manual sync only</label>
-<p>Otherwise checks after restore and hourly. Review instructions before starting a new session.</p>
-<div class="aim-actions">
-<?php foreach (['install'=>'Install / update CLI','trust'=>'Trust and enable','sync'=>'Sync now','disable'=>'Disable','rollback'=>'Roll back'] as $operation=>$title): ?>
-<button type="button" data-sync="<?=$operation?>" disabled><?=$title?></button>
-<?php endforeach; ?>
-</div>
 <pre data-review></pre>
+<details data-review-id hidden><summary>Review ID</summary><code></code></details>
 <div class="aim-actions">
-<?php foreach (['approve'=>'Approve changes','adopt'=>'Adopt local edits','reapply'=>'Reapply source','relinquish'=>'Keep conflicts local'] as $operation=>$title): ?>
+<?php foreach (['approve'=>'Approve changes','adopt'=>'Adopt local edits','reapply'=>'Reapply source','relinquish'=>'Keep conflicts local','sync'=>'Sync now'] as $operation=>$title): ?>
 <button type="button" data-sync="<?=$operation?>" hidden><?=$title?></button>
 <?php endforeach; ?>
 </div>
+<details data-source-form hidden>
+<summary data-source-title>Connect source</summary>
+<label hidden>Reuse a saved source <select data-reuse></select></label>
+<label>Source directory <input data-source required maxlength="512" placeholder="/mnt/user/appdata/team-skills"></label>
+<label>Identity from source-id <input data-identity required maxlength="96"></label>
+<label><input type="checkbox" data-strict> Review every change</label>
+<label><input type="checkbox" data-manual> Manual sync only</label>
+<p>Automatic checks run after restore and hourly. Trust starts the first check immediately. Only trust sources you control. Agents run as root.</p>
+<button type="button" data-sync="trust" disabled>Trust and enable</button>
+<button type="button" data-reset-source hidden>Discard edits</button>
+</details>
+<details data-sync-manage hidden><summary>Manage sync</summary>
+<button type="button" data-sync="rollback" disabled>Roll back</button>
+<button type="button" data-sync="disable" disabled>Disable</button>
+</details>
 </fieldset>
 <?php endforeach; ?>
 </div>
-</details>
+</section>
 <section id="aim-providers" data-panel="Providers" hidden>
 <p>Use an assigned endpoint with <code>ai-cli-manager launch --tool AGENT</code>. Normal agent commands keep their native accounts. Managed endpoint sessions require manual reconnection.</p>
 <div class="aim-tools">
@@ -147,6 +172,10 @@ Icon="terminal"
 <button type="button" id="save-diagnostics">Save notification and log settings</button>
 </fieldset>
 </details>
+<div class="aim-summary" data-panel="Sessions" hidden>
+<strong data-session-summary>Checking agents…</strong>
+<span>Use Herdr for terminal input. Restricted sessions keep their launch mode.</span>
+</div>
 <div class="aim-tools" id="agent-tools">
 <?php foreach (['claude' => 'Claude Code', 'codex' => 'Codex', 'opencode' => 'OpenCode', 'pi' => 'Pi Coding Agent'] as $tool => $title): ?>
 <fieldset data-tool="<?=$tool?>">
@@ -212,23 +241,28 @@ Icon="terminal"
 <p>Authenticate in an Unraid root terminal: <code>ai-cli-manager auth --tool <?=$tool?><?=$tool === 'pi' ? ' --provider &lt;provider&gt;' : ''?></code>. Keep tokens out of this page.</p>
 </details>
 </div>
-<details data-sessions data-panel="Sessions" hidden>
-<summary>Sessions and recovery</summary>
-<p>Use Herdr for terminal input. Launches use the native account as root. Open only trusted projects.</p>
+<div data-sessions data-panel="Sessions" hidden>
+<div class="aim-between">
+<div class="aim-health"><span data-count>Loading…</span></div>
+<button type="button" data-page="0" disabled>Refresh</button>
+</div>
+<p data-session-help></p>
+<?php if (in_array($tool, ['claude','codex'], true)): ?>
+<label><input type="checkbox" data-restricted checked> <?=$tool === 'claude' ? 'Plan mode' : 'Read-only sandbox with on-request approvals'?> for Start, Resume and Retry</label>
+<?php endif; ?>
+<details data-new><summary>New session</summary>
+<p>Launches use the native account as root. Open only trusted projects.</p>
 <label>Project directory <input data-cwd required maxlength="4096" placeholder="/mnt/user/projects/example"></label>
 <?php if ($tool !== 'opencode'): ?>
 <label>Model (optional) <input data-model maxlength="100" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*"></label>
 <?php endif; ?>
 <?php if (in_array($tool, ['claude','codex'], true)): ?>
-<label><input type="checkbox" data-restricted checked> <?=$tool === 'claude' ? 'Plan mode' : 'Read-only sandbox with on-request approvals'?> for Start, Resume and Retry</label>
-<p>Restricted sessions keep this mode on resume.</p>
 <label>Effort <select data-effort><option value="">Default</option><option>low</option><option>medium</option><option>high</option><option><?=$tool === 'claude' ? 'max' : 'xhigh'?></option></select></label>
 <?php endif; ?>
-<p data-session-help></p>
 <button type="button" data-create disabled>Start session</button>
-<button type="button" data-page="0">Refresh sessions</button>
-<div data-rows aria-live="polite"></div>
 </details>
+<div data-rows aria-live="polite"></div>
+</div>
 <details open data-panel="Diagnostics" hidden><summary>Recent job results</summary><ol data-events></ol></details>
 <details open data-panel="Storage" hidden>
 <summary>Storage usage and location</summary>

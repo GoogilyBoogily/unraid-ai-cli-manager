@@ -137,6 +137,12 @@
       const status = await request({action: 'status', tool: 'all'});
       if (submitting) return;
       renderSkillshare(status.tools);
+      const initialized = Object.values(status.tools).filter(tool =>
+        tool.settings?.initialized && tool.capabilities?.session_discovery !== false);
+      root.querySelector('[data-session-summary]').textContent = initialized.length
+        ? 'Session history · ' + initialized.length + (initialized.length === 1 ? ' agent' : ' agents')
+        : Object.values(status.tools).some(tool => tool.status_unavailable)
+          ? 'Status unavailable · Check Overview' : 'Set up an agent in Overview to start tracking sessions.';
       const core = status.herdr;
       const agents = Object.values(status.tools);
       const enabled = agents.filter(tool => tool.settings?.enabled);
@@ -179,8 +185,8 @@
         const events = section.querySelector('[data-events]');
         events.replaceChildren();
         const panel = section.querySelector('[data-sessions]');
-        panel.toggleAttribute('data-unavailable', tool.capabilities?.session_discovery === false);
-        panel.hidden = panel.hasAttribute('data-unavailable') || root.querySelector('[data-view="Sessions"]').getAttribute('aria-pressed') !== 'true';
+        panel.toggleAttribute('data-unavailable', !tool.settings?.initialized || tool.capabilities?.session_discovery === false);
+        displaySessions(panel);
         const needsConsent = ['pi', 'opencode'].includes(section.dataset.tool) && tool.root_recovery_consent_required;
         const blocker = tool.status_unavailable ? 'Agent status unavailable.' :
           !tool.settings.initialized ? 'Set up this agent in Overview.' :
@@ -348,7 +354,7 @@
     } catch (error) { message.textContent = error.message; }
     finally {
       panel.removeAttribute('aria-busy');
-      if (panel.open) await sessions(panel, offset);
+      if (!panel.hidden) await sessions(panel, offset);
       await refresh();
     }
   }
@@ -385,30 +391,57 @@
     if (['pending','review'].includes(intent)) control(card, 'Dismiss', () =>
       submit('dismiss', {}, 'Exclude this session from recovery? Its transcript will be kept.'));
   }
+  function displaySessions(panel) {
+    const active = root.querySelector('[data-view="Sessions"]').getAttribute('aria-pressed') === 'true';
+    const section = panel.closest('[data-tool]');
+    const wasHidden = panel.hidden;
+    section.hidden = active && panel.hasAttribute('data-unavailable');
+    panel.hidden = !active || section.hidden;
+    if (panel.hidden) panel.querySelector('[data-rows]').replaceChildren();
+    else if (wasHidden) sessions(panel, 0);
+  }
   async function sessions(panel, offset) {
     const rows = panel.querySelector('[data-rows]');
     const tool = panel.closest('[data-tool]').dataset.tool;
     const loading = document.createElement('p');
-    loading.textContent = 'Loading…';
+    const count = panel.querySelector('[data-count]');
+    count.textContent = 'Loading…';
+    loading.hidden = true;
     rows.replaceChildren(loading);
     try {
       const report = await request({action: 'sessions', tool, offset});
       if (!rows.contains(loading)) return;
       rows.replaceChildren();
-      if (!report.sessions.length) rows.textContent = 'No tracked sessions on this page.';
+      count.textContent = report.total + (report.total === 1 ? ' session' : ' sessions');
+      if (!report.sessions.length) rows.textContent = offset ? 'No more sessions.' : 'No tracked sessions yet.';
       const group = entry => entry.recovery?.group || '';
-      report.sessions.sort((a, b) => group(a).localeCompare(group(b)));
+      const rank = entry => ['running','resuming'].includes(entry.state) ? 0 :
+        ['review','pending'].includes(entry.recovery?.intent) ? 1 : 2;
+      report.sessions.sort((a, b) => rank(a) - rank(b) || group(a).localeCompare(group(b)) || b.last_activity - a.last_activity);
       for (const entry of report.sessions) {
         const card = document.createElement('article');
         const info = document.createElement('dl');
         const heading = document.createElement('strong');
         const state = entry.state === 'resuming' ? 'Resume requested · unconfirmed' : entry.state;
-        heading.textContent = (entry.recovery?.alias || entry.cwd) + ' · ' + state;
+        heading.textContent = entry.recovery?.alias || entry.cwd;
+        const line = document.createElement('div');
+        line.className = 'aim-between';
+        const health = document.createElement('div');
+        health.className = 'aim-health';
+        health.append(document.createElement('span'));
+        const intent = entry.recovery?.intent;
+        const review = ['pending','review'].includes(intent);
+        indicator(health, 'span', state + (review ? ' · ' + intent : ''),
+          review || ['unconfirmed','resuming','interrupted'].includes(entry.state) ? 'warn' :
+          entry.state === 'running' ? 'good' : 'neutral');
+        const time = document.createElement('time');
+        time.textContent = date(entry.last_activity);
+        line.append(health, time);
         const details = document.createElement('details');
         const summary = document.createElement('summary');
-        summary.textContent = 'Session details and clipboard';
+        summary.append(heading);
         details.append(summary, info);
-        card.append(heading, details);
+        card.append(line, details);
         field(info, 'Session', entry.session_id);
         field(info, 'Working directory', entry.cwd);
         if (entry.recovery) {
@@ -440,9 +473,15 @@
       }
       if (offset) control(rows, 'Previous', () => sessions(panel, Math.max(0, offset - 20)));
       if (offset + report.sessions.length < report.total) control(rows, 'Next', () => sessions(panel, offset + report.sessions.length));
-    } catch (error) { if (rows.contains(loading)) rows.textContent = error.message; }
+    } catch (error) {
+      if (rows.contains(loading)) {
+        count.textContent = 'Sessions unavailable';
+        rows.textContent = error.message;
+      }
+    }
   }
   root.querySelectorAll('[data-sessions]').forEach(panel => {
+    panel.setAttribute('data-unavailable', '');
     panel.querySelector('[data-create]').addEventListener('click', () => {
       const cwd = panel.querySelector('[data-cwd]');
       const model = panel.querySelector('[data-model]');
@@ -450,57 +489,134 @@
       launchSession(panel, 0, {action: 'create', cwd: cwd.value, model: model?.value || null,
         effort: panel.querySelector('[data-effort]')?.value || null});
     });
-    panel.addEventListener('toggle', () => {
-      if (panel.open) sessions(panel, 0);
-      else panel.querySelector('[data-rows]').replaceChildren();
-    });
     panel.querySelector('[data-page]').addEventListener('click', () => sessions(panel, 0));
   });
+  const installSkills = root.querySelector('[data-install-skills]');
+  let skillTools = {};
   function renderSkillshare(tools) {
-    root.querySelectorAll('[data-skillshare]').forEach(panel => {
+    skillTools = tools;
+    const panels = [...root.querySelectorAll('[data-skillshare]')];
+    const candidates = panels.filter(panel => tools[panel.dataset.skillshare]?.settings);
+    const host = candidates.find(panel => tools[panel.dataset.skillshare].settings.enabled) || candidates[0];
+    const reports = Object.values(tools).map(agent => agent.skillshare || {});
+    const shared = reports.find(sync => sync.version) || reports.find(sync => sync.target);
+    const busy = reports.some(sync => sync.busy);
+    const connected = candidates.filter(panel => tools[panel.dataset.skillshare].settings.skillshare);
+    const reviews = reports.filter(sync => sync.revision && (sync.pending || sync.conflicts?.length)).length;
+    installSkills.dataset.tool = host?.dataset.skillshare || '';
+    installSkills.disabled = busy || !host;
+    installSkills.textContent = shared?.version ? 'Reinstall CLI' : 'Install shared CLI';
+    root.querySelector('[data-cli-state]').textContent = shared?.version ? 'Skillshare ' + shared.version :
+      shared ? 'Skillshare ' + shared.target + ' · Not installed in RAM' : 'CLI status unavailable';
+    root.querySelector('[data-sync-summary]').textContent = [
+      connected.length + ' connected', reviews ? reviews + (reviews === 1 ? ' needs review' : ' need review') : '', busy ? 'Working…' : ''
+    ].filter(Boolean).join(' · ');
+    const inactive = [];
+    for (const panel of panels) {
       const agent = tools[panel.dataset.skillshare];
       const config = agent?.settings?.skillshare;
       const sync = agent?.skillshare || {};
-      const conflicts = sync.conflicts || [];
+      const ready = agent?.settings?.initialized && agent.settings.enabled;
+      const conflicts = sync.revision ? sync.conflicts || [] : [];
+      const review = sync.revision && (sync.pending || conflicts.length);
+      panel.hidden = Boolean(agent?.settings && !ready && !config && !sync.error && !review && !panel.dataset.edited);
+      if (panel.hidden) inactive.push(panel.querySelector('legend').textContent);
       panel.dataset.revision = sync.revision || '';
+      const identifier = panel.querySelector('[data-review-id]');
+      identifier.hidden = !review;
+      identifier.querySelector('code').textContent = review ? sync.revision : '';
+      const reuse = panel.querySelector('[data-reuse]');
+      const choices = connected.filter(other => other !== panel);
+      reuse.closest('label').hidden = !choices.length;
+      if (document.activeElement !== reuse) {
+        reuse.replaceChildren(new Option('Choose an agent…', ''), ...choices.map(other =>
+          new Option(other.querySelector('legend').textContent, other.dataset.skillshare)));
+      }
+      if (config && panel.dataset.submitted === JSON.stringify([config.path, config.identity, config.strict, config.manual])) {
+        delete panel.dataset.edited;
+        delete panel.dataset.submitted;
+      }
       if (!panel.dataset.edited) {
         panel.querySelector('[data-source]').value = config?.path || '';
         panel.querySelector('[data-identity]').value = config?.identity || '';
         panel.querySelector('[data-strict]').checked = Boolean(config?.strict);
         panel.querySelector('[data-manual]').checked = Boolean(config?.manual);
       }
+      panel.querySelector('[data-reset-source]').hidden = !panel.dataset.edited;
+      panel.querySelector('[data-source-form]').hidden = !ready;
+      panel.querySelector('[data-source-title]').textContent = config ? 'Edit source and review policy' : 'Connect source';
+      panel.querySelector('[data-sync-manage]').hidden = !config;
+      const state = !agent?.settings ? 'Status unavailable' : conflicts.length ? 'Local conflicts' :
+        sync.error ? 'Check failed' : review ? 'Review required' : !ready ? 'Agent inactive' :
+        !config ? 'Not connected' : sync.paused ? 'Auto-apply paused' : config.manual ? 'Manual' : 'Automatic';
+      indicator(panel, '[data-sync-badge]', state, sync.error || !agent?.settings ? 'bad' :
+        review || sync.paused ? 'warn' : config && ready ? 'good' : 'neutral');
       panel.querySelector('[data-sync-state]').textContent = [
-        config ? 'Enabled · ' + config.path : 'Disabled',
-        'CLI ' + (sync.version || 'target ' + sync.target),
-        sync.busy ? 'Working' : sync.error || (sync.checked ? 'Checked ' + new Date(sync.checked * 1000).toLocaleString() : ''),
-        sync.paused ? 'Review required after rollback or adoption' : ''
-      ].filter(Boolean).join(' · ');
-      panel.querySelector('[data-review]').textContent = [
-        conflicts.length ? 'Local changes — ' + conflicts.join(', ') : '',
-        sync.changes?.length ? 'Source changes — ' + sync.changes.join(', ') : '',
-        sync.pending || conflicts.length ? 'Review ID — ' + panel.dataset.revision : ''
+        config ? config.path + ' · ' + config.identity : '',
+        config?.strict ? 'Review every change' : '',
+        !agent?.settings ? 'Check Overview.' : !ready ? 'Set up and enable this agent first.' : '',
+        sync.error || (sync.checked ? (sync.action === 'install' ? 'Installer ran ' : 'Last check ') + date(sync.checked) : ''),
+        panel.dataset.edited ? 'Unsaved source edits. Sync and review use the saved source.' : ''
       ].filter(Boolean).join('\n');
+      panel.querySelector('[data-review]').textContent = review ? [
+        conflicts.length ? 'Local edits (' + conflicts.length + ')\n' + conflicts.join('\n') : '',
+        sync.changes?.length ? 'Source changes (' + sync.changes.length + ')\n' + sync.changes.join('\n') : '',
+        'Inspect these files before confirming.'
+      ].filter(Boolean).join('\n\n') : '';
       panel.querySelectorAll('[data-sync]').forEach(button => {
         const action = button.dataset.sync;
         const resolution = ['adopt','reapply','relinquish'].includes(action);
         if (resolution || action === 'approve') {
-          button.hidden = !sync.revision || (resolution ? !conflicts.length : !sync.pending);
+          button.hidden = !review || (resolution ? !conflicts.length : conflicts.length > 0 || !sync.pending);
         }
-        button.disabled = sync.busy || !agent?.settings ||
-          (action !== 'install' && action !== 'trust' && !config) ||
-          (action === 'rollback' && !sync.rollback);
+        if (action === 'sync') button.hidden = !config;
+        button.disabled = busy || (action !== 'disable' && !ready) ||
+          (action !== 'trust' && !config) || (action === 'rollback' && !sync.rollback);
       });
-    });
+    }
+    const note = root.querySelector('[data-inactive-agents]');
+    note.hidden = !inactive.length;
+    note.textContent = 'Set up and enable these agents before connecting a source — ' + inactive.join(', ');
   }
+  installSkills.addEventListener('click', async () => {
+    const tool = installSkills.dataset.tool;
+    if (submitting || !tool || !window.confirm('Download and verify the shared Skillshare CLI using ' +
+        tool + ' storage and RAM reserves? This does not enable sync.')) return;
+    submitting++;
+    installSkills.disabled = true;
+    try {
+      await request({action: 'skillshare', payload: {tool, action: 'install', confirm: true}});
+      message.textContent = 'Skillshare installation started.';
+    } catch (error) { message.textContent = error.message; }
+    finally { await finishSubmission(installSkills); }
+  });
   root.querySelectorAll('[data-skillshare]').forEach(panel => {
-    panel.addEventListener('input', () => { panel.dataset.edited = 'yes'; });
+    const markEdited = () => {
+      delete panel.dataset.submitted;
+      panel.dataset.edited = 'yes';
+      panel.querySelector('[data-reset-source]').hidden = false;
+    };
+    panel.addEventListener('input', event => {
+      if (!event.target.matches('[data-reuse]')) markEdited();
+    });
+    panel.querySelector('[data-reuse]').addEventListener('change', event => {
+      const source = skillTools[event.target.value]?.settings?.skillshare;
+      event.target.value = '';
+      if (!source) return;
+      panel.querySelector('[data-source]').value = source.path;
+      panel.querySelector('[data-identity]').value = source.identity;
+      markEdited();
+    });
+    panel.querySelector('[data-reset-source]').addEventListener('click', () => {
+      delete panel.dataset.edited;
+      renderSkillshare(skillTools);
+    });
     panel.addEventListener('click', async event => {
       const button = event.target.closest('[data-sync]');
       if (!button || submitting) return;
       const action = button.dataset.sync;
       const payload = {tool: panel.dataset.skillshare, action, confirm: true};
       const prompts = {
-        install: 'Download and verify the shared Skillshare CLI?',
         disable: 'Stop synchronization and keep local files?',
         approve: 'Apply this reviewed revision, including any removals?',
         adopt: 'Keep all local edits as the new baseline and pause automatic changes?',
@@ -509,6 +625,8 @@
         rollback: 'Restore the previous managed files and require review of future changes?'
       };
       if (action === 'trust') {
+        if (!panel.querySelector('[data-source]').reportValidity() ||
+            !panel.querySelector('[data-identity]').reportValidity()) return;
         payload.source = {path: panel.querySelector('[data-source]').value.trim(),
           identity: panel.querySelector('[data-identity]').value.trim(),
           strict: panel.querySelector('[data-strict]').checked,
@@ -522,7 +640,14 @@
       button.disabled = true;
       try {
         await request({action: 'skillshare', payload});
-        if (action === 'trust' || action === 'disable') delete panel.dataset.edited;
+        if (action === 'trust') {
+          const {path, identity, strict, manual} = payload.source;
+          panel.dataset.submitted = JSON.stringify([path, identity, strict, manual]);
+        }
+        if (action === 'disable') {
+          delete panel.dataset.edited;
+          delete panel.dataset.submitted;
+        }
         message.textContent = 'Skillshare job started.';
       } catch (error) { message.textContent = error.message; }
       finally { await finishSubmission(button); }
@@ -600,9 +725,9 @@
     providerField('key').value = '';
     if (tab.dataset.view === 'Providers') providerRequest('list');
     root.querySelectorAll('[data-view]').forEach(other => other.setAttribute('aria-pressed', String(other === tab)));
-    root.querySelector('#agent-tools').hidden = ['Settings', 'Herdr', 'Providers'].includes(tab.dataset.view);
-    root.querySelectorAll('[data-panel]').forEach(panel => { panel.hidden = panel.hasAttribute('data-unavailable') || panel.dataset.panel !== tab.dataset.view; });
-    root.querySelectorAll('[data-sessions]').forEach(panel => { panel.open = false; });
+    root.querySelector('#agent-tools').hidden = ['Settings', 'Herdr', 'Providers', 'Skillshare'].includes(tab.dataset.view);
+    root.querySelectorAll('[data-panel]').forEach(panel => { if (!panel.matches('[data-sessions]')) panel.hidden = panel.dataset.panel !== tab.dataset.view; });
+    root.querySelectorAll('[data-sessions]').forEach(displaySessions);
   }));
   root.addEventListener('click', async event => {
     const button = event.target.closest('[data-action], [data-herdr], #save-retention, #save-interval, #save-diagnostics, #test-notification');
