@@ -6,6 +6,7 @@
  launch="Settings/CommandLineTools" icon="terminal">
 <CHANGES>
 ### @VERSION@
+Managed Codex sessions run without the shared daemon. Confirm idle resumes without sending a prompt.
 Show session history on entry. Manage shared skills and per-agent reviews under Skillshare.
 Review state and sign-in separately. Use restricted Claude and Codex launches under Sessions.
 Close managed terminals and preserve recovery journals before upgrading. Older builds cannot read restricted records.

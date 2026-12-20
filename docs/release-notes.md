@@ -1,5 +1,7 @@
 Desktop preview for server review. Don't publish this draft as a supported beta yet.
 
+0.9.6 runs managed Codex sessions with `--no-daemon`. An idle resume can now be confirmed before the next turn. Verify [Codex recovery](docs/herdr-integration.md) on Unraid before enabling automatic recovery.
+
 0.9.5 opens Sessions directly to recent history. Skillshare has its own tab with one shared installer and separate source and review settings for each agent. Existing sync policies stay in place.
 
 0.9.4 adds restricted dashboard launches, clearer local sign-in status and Codex client tracking. Preserve matching recovery journals before upgrading. Older builds cannot read restricted session records. See [restricted launches](docs/herdr-integration.md#restricted-launches). Close managed terminals before upgrading. The manager restarts idle Core during the upgrade. Clients may need to reconnect.

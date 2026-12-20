@@ -23,6 +23,14 @@ pub(in crate::sessions) fn restricted_args(tool: Tool) -> Option<&'static [&'sta
 }
 
 impl Preferences {
+    pub(super) fn append_managed(&self, tool: Tool, args: &mut Vec<String>) -> Result<()> {
+        // A shared Codex daemon cannot identify which terminal owns a hook.
+        if tool == Tool::Codex {
+            args.push("--no-daemon".into());
+        }
+        self.append(tool, args)
+    }
+
     pub(super) fn append(&self, tool: Tool, args: &mut Vec<String>) -> Result<()> {
         if self.restricted {
             args.extend(
@@ -60,7 +68,16 @@ impl Preferences {
         } else {
             args
         };
-        while let [key, value, rest @ ..] = remaining {
+        let mut standalone = false;
+        while !remaining.is_empty() {
+            if tool == Tool::Codex && !standalone && remaining[0] == "--no-daemon" {
+                standalone = true;
+                remaining = &remaining[1..];
+                continue;
+            }
+            let [key, value, rest @ ..] = remaining else {
+                return None;
+            };
             if !prefs.restricted
                 && let Some(tail) =
                     restricted_args(tool).and_then(|flags| remaining.strip_prefix(flags))

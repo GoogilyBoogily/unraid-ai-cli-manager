@@ -40,7 +40,7 @@ fn resume(env: &Environment, tool: Tool, id: &str, e: &Entry) -> Result<Vec<Stri
         tool.resume_flag().into(),
         target,
     ];
-    e.preferences.append(tool, &mut args)?;
+    e.preferences.append_managed(tool, &mut args)?;
     Ok(args)
 }
 
@@ -346,6 +346,26 @@ fn advance(env: &Environment, summary: &mut crate::diagnostics::RecoverySummary)
         });
         for (id, e) in &mut reg.data.records {
             reconcile(e, rows.as_deref().unwrap_or_default(), &boot, now, false)?;
+            // Reconcile first so expired, blocked and mismatched claims
+            // cannot use the standalone acknowledgement path.
+            if tool == Tool::Codex
+                && e.intent == Intent::Claimed
+                && !e.acknowledged
+                && rows.as_ref().is_some_and(|rows| {
+                    rows.iter()
+                        .any(|row| owned(e, row) && row["status"]["state"] == "idle")
+                })
+            {
+                match codex::confirm_idle(env, id, e, now) {
+                    Ok(true) => {
+                        e.acknowledged = true;
+                        e.intent = Intent::Active;
+                        e.since = now;
+                    }
+                    Ok(false) => {}
+                    Err(_) => e.intent = Intent::Review,
+                }
+            }
             if e.intent == Intent::Claimed {
                 count += 1
             }

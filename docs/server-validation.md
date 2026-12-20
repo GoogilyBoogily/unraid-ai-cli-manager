@@ -182,3 +182,15 @@ On 2026-12-20, the installed [0.9.3 Development build](https://github.com/Googil
 **Claude authentication blocked the first turn.** The manager detected a credential file. The CLI reported a login timeout and its authentication status returned signed out. A saved error transcript does not establish successful conversation recovery.
 
 **Claude native resume passed after sign-in.** The CLI confirmed authentication and the saved credential file matched the live file on BadDong. A fresh text-only turn returned the exact marker. The live and committed transcripts matched on session ID, directory and marker counts. The terminal exited cleanly. A new process resumed that ID in plan mode in the original directory and displayed the marker at an idle prompt with zero new turns. Both desktops showed one live terminal per pilot. The manager reported Claude running without a recovery instance. This verifies native manual resume from RAM. Dashboard recovery and cold restore remain unverified.
+
+## BadDong 0.9.5 manager recovery pilot
+
+On 2026-12-20, BadDong ran 0.9.5 with Herdr Core 0.1.23 and automatic recovery off. The manager session API started both agents with restricted permissions in empty private test directories. Each agent answered one text-only marker prompt without tool calls. Both transcripts matched their committed generations.
+
+**Claude passed manual manager recovery.** The first trust prompt defaulted to exit. After confirming the disposable folder on a fresh launch, the manager tracked an active, restricted instance. A graceful exit recorded a closed session. Manager Resume reopened the exact ID in the same directory in plan mode, with the original marker visible and zero new turns. The manager recognized the replacement instance. The final exit returned the record to closed.
+
+**Codex 0.177.4 remains blocked.** The shared daemon reported the conversation without a confirmed terminal owner. The manager refused Resume with `recovery_review`. A separate native Herdr test with `--no-daemon` identified a client owner after the first turn. Native exact-ID resume with that flag displayed the original marker at an idle prompt. The index still showed the previous ended record and the manager had no recovery instance. The saved transcript contained one turn. This flag alone does not establish a successful manager recovery. Two additional native resumes showed the same client holding the exact thread's writer lock and rollout file while idle. Neither added a turn.
+
+**0.9.6 validation pending.** Use a new disposable restricted Codex session from Sessions. After one marker turn, save, stop and resume through the manager. Verify the original marker, one turn, the same ID and directory, one idle terminal and an active manager instance before sending input. Stop that instance and verify it stays closed. Leave automatic recovery off during this check.
+
+All test terminals exited. No array events, reboot, automatic recovery or daemon restart ran. This trial exercised the backend directly. Browser interaction and recovery from cold storage still need separate validation.

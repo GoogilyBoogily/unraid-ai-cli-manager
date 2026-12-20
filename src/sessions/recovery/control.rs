@@ -218,7 +218,7 @@ fn create(env: &Environment, tool: Tool, cwd: String, prefs: Preferences) -> Res
         return Err(NOT_READY);
     }
     let mut argv = vec![env.path(tool.launcher()).to_string_lossy().into_owned()];
-    prefs.append(tool, &mut argv)?;
+    prefs.append_managed(tool, &mut argv)?;
     let name = terminal_name()?;
     let params = json!({"argv":argv,"cwd":env.path(&cwd),"name":name,"labels":{"aim":name},"bg":true,"keep":false,"no_notify":true});
     let _admission = jobs::lock_file(&env.path("/run/ai-cli-manager/admission.lock"))?;

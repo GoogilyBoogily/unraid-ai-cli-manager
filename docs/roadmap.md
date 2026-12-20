@@ -1,6 +1,12 @@
 # AI Agent Manager roadmap
 
-The [0.1.5 pilot](server-validation.md) is the starting point. Milestone 1 passed desktop and CI checks. A read-only server comparison matched the installed pilot. Live upgrade verification remains open. Milestones 2 through 4 passed [desktop verification](desktop-validation.md). Production Core activation remains gated. Milestone 5 has [desktop adapter coverage](desktop-validation.md). Milestone 6 has [desktop credential and provider coverage](desktop-validation.md). Milestone 7 has [desktop Skillshare coverage](desktop-validation.md). Milestone 8 has [desktop dashboard and session coverage](desktop-validation.md). Milestone 9 [distribution automation](distribution.md) is in desktop validation. Production acceptance is pending. This roadmap supersedes earlier planning choices where they differ. The README and validation records describe what actually shipped.
+## Current priorities
+
+1. Verify agent persistence and Herdr recovery before expanding configuration management. BadDong runs the 0.9.5 pilot with automatic recovery off. The [native resume trial](server-validation.md#baddong-093-conversation-pilot) covered manual recovery from RAM. Manager-controlled recovery on Unraid, a cold boot and array cycling remain open. Array events and reboots require separate approval.
+2. Keep 0.10.0 focused on shared skills and instructions for Claude Code and Codex. Reuse upstream Skillshare and the existing [mounted source and review workflow](skillshare.md). Support per-machine overrides, preserve local edits and verify offline restore. Keep desktop sync working as it does today.
+3. Defer publishing pipelines, proposal repositories, custom signing, advanced profile composition, cross-machine dashboards and management of MCP servers, hooks and plugins until a concrete use case warrants them.
+
+The milestones below record the original plan. See [desktop validation](desktop-validation.md), [server validation](server-validation.md) and [distribution](distribution.md) for evidence and release gates.
 
 ## Release process for every milestone
 

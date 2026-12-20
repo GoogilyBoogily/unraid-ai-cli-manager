@@ -253,6 +253,7 @@ pub(crate) fn observe(environment: &Environment, tool: Tool, days: u16) -> Resul
         {
             conflict = true;
             if !matches!(event, Event::SessionStart) {
+                drop(_lock);
                 return recovery::conflict(environment, tool, &hook.session_id);
             }
         }
@@ -281,14 +282,7 @@ pub(crate) fn observe(environment: &Environment, tool: Tool, days: u16) -> Resul
     if state == State::Open || days > 0 {
         index.sessions.insert(0, update.clone());
     }
-    let bytes = serde_json::to_vec(&index)?;
-    if bytes.len() as u64 > LIMIT {
-        return Err(ManagerError::Rejected(
-            "sessions_full",
-            "session metadata exceeds 8 MiB",
-        ));
-    }
-    write_live(&location(environment, tool)?, &bytes)?;
+    write_index(environment, tool, &index)?;
     drop(_lock);
     // The daemon can serve other clients. A matching resume request is
     // useful in the session list but cannot acknowledge a recovery claim.
@@ -300,6 +294,17 @@ pub(crate) fn observe(environment: &Environment, tool: Tool, days: u16) -> Resul
         return recovery::conflict(environment, tool, &update.session_id);
     }
     recovery::observe(environment, tool, &update, event, conflict)
+}
+
+fn write_index(environment: &Environment, tool: Tool, index: &Index) -> Result<()> {
+    let bytes = serde_json::to_vec(index)?;
+    if bytes.len() as u64 > LIMIT {
+        return Err(ManagerError::Rejected(
+            "sessions_full",
+            "session metadata exceeds 8 MiB",
+        ));
+    }
+    write_live(&location(environment, tool)?, &bytes)
 }
 
 pub(crate) const TEMP_PREFIX: &str = ".ai-cli-manager-session-tmp-";

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.6 — Development
+
+- Launch managed Codex sessions with `--no-daemon` and confirm idle resumes using the conversation writer lock and open transcript when the hook is delayed.
+- Treat a process that exits during a Linux status read as gone so cancellation can finish normally.
+
 ## 0.9.5 — Development
 
 - Show session history immediately and group launch options under New session.

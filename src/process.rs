@@ -23,9 +23,26 @@ pub(crate) struct ProcessIdentity {
 }
 
 fn process_info(identifier: u32) -> Result<Option<(ProcessIdentity, u32)>> {
-    let contents = match fs::read_to_string(format!("/proc/{identifier}/stat")) {
+    read_identity(
+        identifier,
+        fs::read_to_string(format!("/proc/{identifier}/stat")),
+    )
+}
+
+fn read_identity(
+    identifier: u32,
+    stat: io::Result<String>,
+) -> Result<Option<(ProcessIdentity, u32)>> {
+    let contents = match stat {
         Ok(contents) => contents,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        // procfs returns ENOENT before open and ESRCH if the process
+        // disappears between opening its stat file and reading it.
+        Err(error)
+            if error.kind() == io::ErrorKind::NotFound
+                || error.raw_os_error() == Some(rustix::io::Errno::SRCH.raw_os_error()) =>
+        {
+            return Ok(None);
+        }
         Err(source) => {
             return Err(ManagerError::Io {
                 context: "cannot inspect owned process",
@@ -469,4 +486,22 @@ pub(crate) fn run_checked(
         ));
     }
     Ok(output.stdout)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reaped_process_is_absent_even_if_stat_was_already_open() {
+        let mut child = Command::new("/bin/true").spawn().unwrap();
+        let pid = child.id();
+        let mut stat = fs::File::open(format!("/proc/{pid}/stat")).unwrap();
+        child.wait().unwrap();
+        let mut text = String::new();
+        let result = stat.read_to_string(&mut text).map(|_| text);
+        assert_eq!(read_identity(pid, result).unwrap(), None);
+        assert!(read_identity(pid, Err(io::ErrorKind::PermissionDenied.into())).is_err());
+        assert!(read_identity(pid, Ok("invalid".into())).is_err());
+    }
 }

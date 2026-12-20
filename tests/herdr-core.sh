@@ -209,14 +209,92 @@ jq -e '.resumed>=1' "$r/run/ai-cli-manager/session-summary.json"
 echo '{"tool":"claude","allow_root_recovery":true}' | /manager __internal settings
 /manager __internal shutdown --budget-milliseconds 8000
 jq -e '.records["abc-123"] | .intent=="pending" and .preferences.restricted' "$journal"
-mv "$r/run/ai-cli-manager/stopping" "$r/stopped-plan"
+# Simulate loss of both RAM homes and the manager runtime. The lab keeps
+# its kernel boot ID. Only the mounted generation and journal can restore
+# the agent, credentials, transcript, session preferences and Core identity.
+mv "$r/root" "$r/old-root"
+mv "$r/run/ai-cli-manager" "$r/old-manager"
+mkdir "$r/root"
+test ! -e "$r/bin/curl"
+if /manager __internal herdr-worker start 2>/tmp/early-start; then exit 1; fi
+jq -e '.code=="waiting_for_agents"' /tmp/early-start
+test ! -e "$core/server.json"
+job=$(/manager restore --tool claude --json | jq -er .jobs[0].receipt.job_identifier)
+for attempt in {1..120}; do
+  state=$(/manager __internal job --identifier "$job" | jq -r .state)
+  if test "$state" = succeeded; then break; fi
+  if test "$state" = failed; then /manager __internal job --identifier "$job"; exit 1; fi
+  sleep .05
+done
+test "$state" = succeeded
+test -f "$r/root/.claude-persist-restored"
+cmp /agent "$r/root/.local/bin/claude"
+for file in .credentials.json projects/test/abc-123.jsonl; do
+  cmp "$r/old-root/.claude/$file" "$r/root/.claude/$file"
+done
 /manager __internal herdr-worker start
 /manager __internal watchdog
 await_active
+test "$id" = "$(jq -er .id "$core/live/state/herdr-core/aim/core.json")"
 test "$(grep -Fxc '["--resume", "abc-123", "--permission-mode", "plan"]' /tmp/launches)" -eq 2
 test "$(wc -l </tmp/launches)" -eq 8
 cmp /tmp/auto.json "$settings"
 /manager recovery dismiss --tool claude --session-id abc-123 --confirm
+# Codex can reach idle without emitting SessionStart until the next turn.
+c="$r/root/.codex"
+release="$c/packages/standalone/releases/1.0.0-x86_64-unknown-linux-musl"
+mkdir -p "$release"/{bin,codex-path,codex-resources} "$c"/{sessions,thread-writer-locks}
+for name in bin/codex bin/codex-code-mode-host bin/codex-exec-server codex-path/rg codex-resources/bwrap; do
+  cp /agent "$release/$name"
+done
+echo '{"layoutVersion":1,"version":"1.0.0","entrypoint":"bin/codex","execServer":"bin/codex-exec-server"}' >"$release/codex-package.json"
+ln -s "$release" "$c/packages/standalone/current"
+ln -s "$c/packages/standalone/current/bin/codex" "$r/root/.local/bin/codex"
+touch "$r/root/.codex-persist-restored" "$c/config.toml"
+echo '{"OPENAI_API_KEY":"synthetic"}' >"$c/auth.json"
+echo '{"type":"session_meta","payload":{"id":"thread-123","cwd":"/moved"}}' >"$c/sessions/rollout-lab-thread-123.jsonl"
+codex_job(){
+  local job state
+  job=$("$@" | jq -er '.job_identifier // .jobs[0].receipt.job_identifier')
+  for attempt in {1..120}; do
+    state=$(/manager __internal job --identifier "$job")
+    if jq -e '.state=="succeeded"' <<<"$state" >/dev/null; then return; fi
+    sleep .1
+  done
+  echo "$state"
+  exit 1
+}
+codex_job /manager __internal initialize --tool codex
+cj="$r/mnt/user/appdata/codex/session-recovery.json"
+codex_active(){
+  for attempt in {1..120}; do
+    if test -f "$cj" && jq -e '.records["thread-123"].intent=="active"' "$cj" >/dev/null; then return; fi
+    sleep .1
+  done
+  cat "$cj"
+  exit 1
+}
+codex_stop(){
+  local instance
+  instance=$(/manager sessions --tool codex --json | jq -er '.sessions[0] | select(.state=="running") | .recovery.instance')
+  session "$(jq -nc --arg instance "$instance" '{action:"stop",tool:"codex",id:"thread-123",instance:$instance,confirm:true}')"
+  jq -e '.records["thread-123"].intent=="closed"' "$cj"
+}
+session '{"action":"create","tool":"codex","cwd":"/moved","restricted":true,"confirm":true}'
+codex_active
+codex_job /manager backup --tool codex --json
+codex_stop
+session '{"action":"resume","tool":"codex","id":"thread-123","restricted":true,"confirm":true}'
+for step in lock open; do
+  for attempt in {1..60}; do test ! -f "/tmp/wait-$step" || break; sleep .1; done
+  test -f "/tmp/wait-$step"
+  sleep 3
+  jq -e '.records["thread-123"] | .intent=="claimed" and (.acknowledged != true)' "$cj"
+  touch "/tmp/go-$step"
+done
+codex_active
+jq -e '.records["thread-123"] | .acknowledged and .preferences.restricted' "$cj"
+codex_stop
 /manager __internal shutdown --budget-milliseconds 8000
 jq -e '.records["abc-123"].intent=="dismissed"' "$journal"
 test -f "$r/root/.claude/projects/test/abc-123.jsonl"
