@@ -8,7 +8,13 @@ fn main() {
         return;
     }
     let new = args == ["--model", "lab", "--effort", "high"];
-    assert!(new || args.is_empty() || args == ["--resume", "abc-123"]);
+    let plan = args == ["--permission-mode", "plan"];
+    assert!(
+        new || plan
+            || args.is_empty()
+            || args == ["--resume", "abc-123"]
+            || args == ["--resume", "abc-123", "--permission-mode", "plan"]
+    );
     assert_eq!(
         std::env::current_dir().unwrap().to_str(),
         Some(if std::path::Path::new("/tmp/remapped").exists() {
@@ -38,7 +44,16 @@ fn main() {
         .write_all(
             event
                 .replace("/project space", dir)
-                .replace("abc-123", if new { "new-123" } else { "abc-123" })
+                .replace(
+                    "abc-123",
+                    if new {
+                        "new-123"
+                    } else if plan {
+                        "plan-123"
+                    } else {
+                        "abc-123"
+                    },
+                )
                 .as_bytes(),
         )
         .unwrap();

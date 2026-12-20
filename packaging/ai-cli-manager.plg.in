@@ -6,7 +6,8 @@
  launch="Settings/CommandLineTools" icon="terminal">
 <CHANGES>
 ### @VERSION@
-Fix the Herdr SSH connector hanging while clients wait for replies. Close managed terminals before upgrading.
+Review state and sign-in separately. Use restricted Claude and Codex launches under Sessions.
+Close managed terminals and preserve recovery journals before upgrading. Older builds cannot read restricted records.
 Verify the release channel before installation. Switching channels does not change the installed package.
 Manage Herdr sessions under Sessions. Configure notification severity and cooldowns under Diagnostics.
 Skillshare is optional and disabled by default. Review the source and permissions before enabling synchronization.

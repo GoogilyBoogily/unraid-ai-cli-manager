@@ -1,8 +1,9 @@
+mod authentication;
+
 use super::*;
 use crate::{
     domain::{JobState, Settings},
     jobs,
-    tools::AgentPersistence,
 };
 use serde_json::Value;
 
@@ -41,7 +42,7 @@ pub(crate) fn status(
     for tool in selection.tools() {
         let mut report=tool_status(environment,tool,&settings,&monitor).unwrap_or_else(|error| json!({
             "status_unavailable":true,"readiness":"needs_attention","operational":false,
-            "accepting_sessions":false,"conversation_recovery":"unavailable","authentication":"unknown",
+            "accepting_sessions":false,"conversation_recovery":"unavailable","authentication":"unknown","authentication_evidence":"unknown",
             "errors":[SafeFailure::from(&error)]
         }));
         report["capabilities"] = tool.adapter().capabilities();
@@ -238,44 +239,7 @@ fn tool_status(
         && restored
         && installed.is_some()
         && !migration_blocked;
-    let authentication = match tool
-        .persistence()
-        .credential
-        .map(|file| environment.path("/root").join(file).metadata())
-    {
-        None => "unsupported",
-        Some(Ok(meta)) if tool.wrapped() && meta.is_file() => {
-            let root = environment.path("/root").join(tool.persistence().state);
-            let present: Result<bool> = (|| {
-                if tool == Tool::Opencode {
-                    return Ok(tools::opencode_database(&root, false)?.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM credential WHERE active=1)",
-                        [],
-                        |row| row.get(0),
-                    )?);
-                }
-                let path = root.join("auth.json");
-                if path.is_symlink() {
-                    return Ok(false);
-                }
-                let value: serde_json::Value = serde_json::from_slice(
-                    &configuration::read_optional(&path)?.unwrap_or_default(),
-                )?;
-                Ok(value.as_object().is_some_and(|object| !object.is_empty()))
-            })();
-            match present {
-                Ok(true) => "file_present",
-                Ok(false) => "missing_or_external",
-                Err(_) => "unknown",
-            }
-        }
-        Some(result) => match result {
-            Ok(metadata) if metadata.is_file() && metadata.len() > 0 => "file_present",
-            Ok(_) => "invalid",
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => "missing_or_external",
-            Err(_) => "unknown",
-        },
-    };
+    let (authentication, evidence) = authentication::inspect(environment, tool);
     let recovery = if !operational || !storage || cached["version"].is_null() {
         "unavailable"
     } else if cached["recovery_warning"] == true {
@@ -290,7 +254,7 @@ fn tool_status(
         && errors.is_empty()
         && !restart_required
         && recovery == "state_ready"
-        && authentication == "file_present";
+        && evidence.allows_attempt();
     let events = crate::diagnostics::recent(environment, tool);
     let log_error = events.as_ref().err().map(ManagerError::code);
     let readiness = if !setting.enabled {
@@ -322,7 +286,7 @@ fn tool_status(
         "session_recovered":environment.path(format!("/run/ai-cli-manager/{}-index-recovered",tool.name())).exists(),
         "session_warning":session_warning || environment.path(format!("/run/ai-cli-manager/{}-index-invalid",tool.name())).exists(),
         "readiness":readiness,"operational":operational,"operation":operation,
-        "authentication":authentication,"conversation_recovery":recovery,
+        "authentication":authentication,"authentication_evidence":evidence,"conversation_recovery":recovery,
         "accepting_sessions":accepting_sessions,"vendor_approved":approved,
         "settings":setting,"hook_health":hook_health,"monitor":monitor[tool.name()],
         "restart_required":restart_required,

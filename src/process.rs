@@ -70,10 +70,16 @@ fn process_info(identifier: u32) -> Result<Option<(ProcessIdentity, u32)>> {
     )))
 }
 
+pub(crate) enum HookOrigin {
+    Client(ProcessIdentity),
+    Daemon,
+    Unknown,
+}
+
 pub(crate) fn agent_ancestor(
     environment: &Environment,
     tool: crate::domain::Tool,
-) -> Result<Option<ProcessIdentity>> {
+) -> Result<HookOrigin> {
     let prefix = environment
         .path("/root")
         .join(crate::tools::AgentPersistence::persistence(tool).package);
@@ -82,15 +88,35 @@ pub(crate) fn agent_ancestor(
         let Some((identity, parent)) = process_info(pid)? else {
             break;
         };
-        if fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|path| path.starts_with(&prefix)) {
-            return Ok(Some(identity));
+        if let Ok(path) = fs::read_link(format!("/proc/{pid}/exe"))
+            && path.starts_with(&prefix)
+        {
+            if !alive(&identity)? {
+                break;
+            }
+            if crate::operations::daemon_manifest(environment, tool, &path).is_some() {
+                return Ok(HookOrigin::Daemon);
+            }
+            if tool == crate::domain::Tool::Codex && !codex_client(environment, &path) {
+                break;
+            }
+            return Ok(HookOrigin::Client(identity));
         }
         if parent <= 1 {
             break;
         }
         pid = parent;
     }
-    Ok(None)
+    Ok(HookOrigin::Unknown)
+}
+
+pub(crate) fn codex_client(env: &Environment, executable: &Path) -> bool {
+    let releases = env
+        .path("/root")
+        .join(crate::domain::Tool::Codex.adapter().releases);
+    executable
+        .strip_prefix(releases)
+        .is_ok_and(|path| path.components().count() == 3 && path.ends_with("bin/codex"))
 }
 
 pub(crate) fn identity(identifier: u32) -> Result<ProcessIdentity> {

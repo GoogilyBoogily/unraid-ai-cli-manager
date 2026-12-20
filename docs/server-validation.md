@@ -168,3 +168,17 @@ Only `herdr_enabled` changed in manager settings. All four agents required recov
 The 0.9.0 package remains on flash. The private `.rollback-0.9.0.*` directory in Claude appdata holds its manifest, settings, schedule and prior launcher directory mode. Before rollback, close managed terminals and disable Core. Restore the recorded mode of `/root/.local/bin` (0755 before activation, 0700 afterward) after verifying ownership and contents. Keep `/root` private.
 
 Desktop and phone connections, live conversation recovery, array lifecycle, cold boot and rollback remain unverified. No array events ran.
+
+## BadDong 0.9.3 conversation pilot
+
+On 2026-12-20, the installed [0.9.3 Development build](https://github.com/GoogilyBoogily/unraid-ai-cli-manager/actions/runs/50669912133) accepted persistent SSH connections from Forseti and Mimir. The operator also confirmed iPhone connectivity. Automatic recovery remained off.
+
+**Dashboard launch remains blocked.** Both agents reported ready and accepting sessions. The session API rejected Create for both disposable directories with `session_not_ready`. The permission checks exclude Claude’s `auto` mode and Codex’s `danger-full-access` mode. Native commands in the managed Core used Claude plan mode and Codex read-only mode for this trial. No global permission changes were needed. Codex warned that Bubblewrap was missing from PATH. Neither prompt required tools.
+
+**Codex native resume passed.** Two read-only viewer attachments detached successfully. The original terminal exited cleanly. A fresh terminal resumed the exact ID in the original directory and returned idle. Both desktops saw the replacement terminal. Live and committed transcripts each contained one task start, one completion, one user marker and one assistant marker, with no function calls. This checks RAM state and the saved copy. No cold restore ran.
+
+**Manager tracking failed after resume.** The index retained the daemon’s process identity and an ended state while Core showed a live, idle CLI. The resumed ID and directory matched. No recovery instance was assigned. Treat the session list as unreliable for this case until the manager can verify daemon-backed sessions against their actual terminals.
+
+**Claude authentication blocked the first turn.** The manager detected a credential file. The CLI reported a login timeout and its authentication status returned signed out. A saved error transcript does not establish successful conversation recovery.
+
+**Claude native resume passed after sign-in.** The CLI confirmed authentication and the saved credential file matched the live file on BadDong. A fresh text-only turn returned the exact marker. The live and committed transcripts matched on session ID, directory and marker counts. The terminal exited cleanly. A new process resumed that ID in plan mode in the original directory and displayed the marker at an idle prompt with zero new turns. Both desktops showed one live terminal per pilot. The manager reported Claude running without a recovery instance. This verifies native manual resume from RAM. Dashboard recovery and cold restore remain unverified.

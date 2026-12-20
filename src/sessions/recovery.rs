@@ -3,9 +3,11 @@ use crate::{domain::ToolSelection, environment, generations::StorageLease, herdr
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt;
 
+pub(super) mod codex;
 mod control;
 pub(crate) use control::request;
 mod evidence;
+pub(super) use evidence::restricted_args;
 mod reconcile;
 pub(crate) use reconcile::{shutdown, tick};
 
@@ -31,6 +33,8 @@ enum Intent {
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Preferences {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    restricted: bool,
     model: Option<String>,
     effort: Option<String>,
 }

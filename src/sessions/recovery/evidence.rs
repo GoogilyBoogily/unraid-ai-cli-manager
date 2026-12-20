@@ -14,8 +14,25 @@ pub(super) fn address(v: &str) -> bool {
     v.strip_prefix('t')
         .is_some_and(|n| !n.is_empty() && n.len() < 18 && n.bytes().all(|b| b.is_ascii_digit()))
 }
+pub(in crate::sessions) fn restricted_args(tool: Tool) -> Option<&'static [&'static str]> {
+    match tool {
+        Tool::Claude => Some(&["--permission-mode", "plan"]),
+        Tool::Codex => Some(&["--sandbox", "read-only", "--ask-for-approval", "on-request"]),
+        Tool::Pi | Tool::Opencode => None,
+    }
+}
+
 impl Preferences {
     pub(super) fn append(&self, tool: Tool, args: &mut Vec<String>) -> Result<()> {
+        if self.restricted {
+            args.extend(
+                restricted_args(tool)
+                    .ok_or(INVALID_RECORD)?
+                    .iter()
+                    .copied()
+                    .map(String::from),
+            );
+        }
         if let Some(model) = &self.model {
             args.extend(["--model".into(), model.clone()]);
         }
@@ -25,29 +42,48 @@ impl Preferences {
         Ok(())
     }
     pub(super) fn valid(&self, tool: Tool) -> bool {
-        self.model
-            .as_deref()
-            .is_none_or(|s| label(s) && s.as_bytes()[0].is_ascii_alphanumeric())
+        (!self.restricted || restricted_args(tool).is_some())
+            && self
+                .model
+                .as_deref()
+                .is_none_or(|s| label(s) && s.as_bytes()[0].is_ascii_alphanumeric())
             && self.effort.as_deref().is_none_or(|s| {
                 tool.effort_args(s).is_some() && matches!(s, "low" | "medium" | "high")
                     || matches!((tool, s), (Tool::Claude, "max") | (Tool::Codex, "xhigh"))
             })
     }
-    fn parse(tool: Tool, id: &str, args: &[&str]) -> Option<Self> {
+    pub(super) fn parse(tool: Tool, id: &str, args: &[&str]) -> Option<Self> {
         let mut prefs = Self::default();
+        let mut resumed = false;
         let mut remaining = if tool == Tool::Opencode {
             args.strip_prefix(&["--standalone"]).unwrap_or(args)
         } else {
             args
         };
         while let [key, value, rest @ ..] = remaining {
+            if !prefs.restricted
+                && let Some(tail) =
+                    restricted_args(tool).and_then(|flags| remaining.strip_prefix(flags))
+            {
+                prefs.restricted = true;
+                remaining = tail;
+                continue;
+            }
             match (tool, *key) {
                 (_, flag)
                     if (flag == tool.resume_flag() || tool == Tool::Claude && flag == "-r")
-                        && *value == id => {}
+                        && !resumed
+                        && *value == id =>
+                {
+                    resumed = true
+                }
                 (Tool::Pi, "--session")
-                    if Path::new(value).is_absolute()
-                        && value.ends_with(&format!("_{id}.jsonl")) => {}
+                    if !resumed
+                        && Path::new(value).is_absolute()
+                        && value.ends_with(&format!("_{id}.jsonl")) =>
+                {
+                    resumed = true
+                }
                 (_, "--model" | "-m") => prefs.model = Some(value.to_string()),
                 (Tool::Claude, "--effort") => prefs.effort = Some(value.to_string()),
                 (Tool::Codex, "-c" | "--config") => {
@@ -66,20 +102,21 @@ impl Preferences {
     }
 }
 
+pub(super) fn terminal(proc: &Path) -> Result<bool> {
+    let terminal = proc
+        .join("fd/0")
+        .read_link()
+        .context("cannot inspect agent terminal")?;
+    Ok(terminal.starts_with("/dev/pts") || terminal.to_string_lossy().starts_with("/dev/tty"))
+}
+
 pub(super) fn interactive(
     tool: Tool,
     owner: &ProcessIdentity,
     id: &str,
 ) -> Result<Option<Preferences>> {
     let proc = PathBuf::from(format!("/proc/{}", owner.identifier));
-    let terminal = proc
-        .join("fd/0")
-        .read_link()
-        .context("cannot inspect agent terminal")?;
-    if !terminal.starts_with("/dev/pts")
-        && !terminal.starts_with("/dev/tty")
-        && !terminal.to_string_lossy().starts_with("/dev/tty")
-    {
+    if !terminal(&proc)? {
         return Ok(None);
     }
     let bytes = fs::read(proc.join("cmdline")).context("cannot classify agent")?;
@@ -138,6 +175,12 @@ pub(super) fn project(env: &Environment, cwd: &str) -> Result<Option<(u64, Strin
 }
 
 fn safe_file(file: &Path, tool: Tool) -> Result<bool> {
+    check_policy_file(file, tool, false)
+}
+
+// Only the two known user defaults overridden by the fixed argv are eligible.
+// Allow rules, named profiles, managed and project policies still apply.
+fn check_policy_file(file: &Path, tool: Tool, override_default: bool) -> Result<bool> {
     if !tools::entry_exists(file)? {
         return Ok(true);
     }
@@ -176,6 +219,7 @@ fn safe_file(file: &Path, tool: Tool) -> Result<bool> {
                 && restricted
                 && config["permissions"].get("defaultMode").is_none_or(|mode| {
                     matches!(mode.as_str(), Some("default" | "plan" | "acceptEdits"))
+                        || (override_default && mode == "auto")
                 }))
         }
         Tool::Codex => {
@@ -184,9 +228,10 @@ fn safe_file(file: &Path, tool: Tool) -> Result<bool> {
                 .parse::<toml_edit::DocumentMut>()?;
             Ok(!config.contains_key("profile")
                 && !config.contains_key("default_permissions")
-                && config
-                    .get("sandbox_mode")
-                    .is_none_or(|v| matches!(v.as_str(), Some("workspace-write" | "read-only")))
+                && config.get("sandbox_mode").is_none_or(|v| {
+                    matches!(v.as_str(), Some("workspace-write" | "read-only"))
+                        || (override_default && v.as_str() == Some("danger-full-access"))
+                })
                 && config
                     .get("approval_policy")
                     .is_none_or(|v| matches!(v.as_str(), Some("on-request" | "untrusted"))))
@@ -230,12 +275,17 @@ fn opencode_policy(root: &Path) -> Result<bool> {
     Ok(true)
 }
 fn safe_policy(root: &Path, tool: Tool) -> Result<bool> {
+    check_policy(root, tool, false)
+}
+fn check_policy(root: &Path, tool: Tool, override_default: bool) -> Result<bool> {
     match tool {
-        Tool::Claude => Ok(safe_file(&root.join("settings.json"), tool)?
-            && safe_file(&root.join("settings.local.json"), tool)?),
+        Tool::Claude => Ok(
+            check_policy_file(&root.join("settings.json"), tool, override_default)?
+                && check_policy_file(&root.join("settings.local.json"), tool, override_default)?,
+        ),
         Tool::Pi => Ok(true),
         Tool::Opencode => opencode_policy(&root.join("config/opencode")),
-        Tool::Codex => safe_file(&root.join("config.toml"), tool),
+        Tool::Codex => check_policy_file(&root.join("config.toml"), tool, override_default),
     }
 }
 
@@ -252,7 +302,8 @@ fn safe_layers(env: &Environment, tool: Tool, cwd: &str) -> Result<bool> {
             }
             continue;
         }
-        if !safe_policy(&env.path(dir).join(state), tool)? {
+        // The home policy was already checked, including for projects below /root.
+        if dir != Path::new("/root") && !safe_policy(&env.path(dir).join(state), tool)? {
             return Ok(false);
         }
     }
@@ -380,11 +431,17 @@ pub(super) fn transcript_file(
     Ok(found)
 }
 
-pub(super) fn permitted(env: &Environment, tool: Tool, cwd: &str) -> Result<bool> {
-    Ok(
-        safe_policy(&env.path("/root").join(tool.persistence().state), tool)?
-            && safe_layers(env, tool, cwd)?,
-    )
+pub(super) fn permitted(
+    env: &Environment,
+    tool: Tool,
+    cwd: &str,
+    restricted: bool,
+) -> Result<bool> {
+    Ok(check_policy(
+        &env.path("/root").join(tool.persistence().state),
+        tool,
+        restricted,
+    )? && safe_layers(env, tool, cwd)?)
 }
 pub(super) fn verified(
     env: &Environment,
@@ -396,7 +453,7 @@ pub(super) fn verified(
 ) -> Result<bool> {
     let live = env.path("/root").join(tool.persistence().state);
     let (saved, staging) = crate::generations::recovery_root(env, lease, tool)?;
-    if !permitted(env, tool, &e.cwd)? {
+    if !permitted(env, tool, &e.cwd, e.preferences.restricted)? {
         return Err(INVALID_RECORD);
     }
     let days = if explicit {
@@ -506,6 +563,89 @@ mod tests {
         }
         fs::write(&policy, r#"{"permission":{"bash":"ask","edit":"deny"}}"#).unwrap();
         assert!(opencode_policy(temp.path()).unwrap());
+    }
+
+    #[test]
+    fn restricted_profile_round_trips_only_complete_known_flags() {
+        let old: Preferences = serde_json::from_str("{}").unwrap();
+        assert!(!old.restricted);
+        for (tool, flags) in [
+            (Tool::Claude, vec!["--permission-mode", "plan"]),
+            (
+                Tool::Codex,
+                vec!["--sandbox", "read-only", "--ask-for-approval", "on-request"],
+            ),
+        ] {
+            let prefs = Preferences::parse(tool, "abc", &flags).unwrap();
+            assert!(prefs.restricted);
+            let mut args = vec![tool.resume_flag().to_owned(), "abc".to_owned()];
+            prefs.append(tool, &mut args).unwrap();
+            assert_eq!(args[2..], flags);
+            let argv = args.iter().map(String::as_str).collect::<Vec<_>>();
+            assert!(Preferences::parse(tool, "abc", &argv).unwrap().restricted);
+            for extra in [
+                flags.clone(),
+                vec!["prompt"],
+                vec![tool.resume_flag(), "abc"],
+            ] {
+                let mut duplicate = argv.clone();
+                duplicate.extend(extra);
+                assert!(Preferences::parse(tool, "abc", &duplicate).is_none());
+            }
+            assert!(Preferences::parse(tool, "abc", &flags[..flags.len() - 1]).is_none());
+            assert!(!prefs.valid(Tool::Pi));
+            assert!(!prefs.valid(Tool::Opencode));
+        }
+        assert!(Preferences::parse(Tool::Codex, "abc", &["--sandbox", "read-only"]).is_none());
+        assert!(Preferences::parse(Tool::Claude, "abc", &["--permission-mode", "auto"]).is_none());
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn restricted_profile_overrides_only_known_user_defaults() {
+        let root = tempfile::tempdir_in("/tmp").unwrap();
+        fs::write(
+            root.path().join(".ai-cli-manager-fixture"),
+            "ai-cli-manager-fixture-v1\n",
+        )
+        .unwrap();
+        let env = Environment::fixture(root.path()).unwrap();
+        for (tool, file, accepted, blocked) in [
+            (
+                Tool::Claude,
+                ".claude/settings.json",
+                r#"{"permissions":{"defaultMode":"auto"}}"#,
+                vec![
+                    r#"{"permissions":{"defaultMode":"bypassPermissions"}}"#,
+                    r#"{"permissions":{"defaultMode":"auto","allow":["Bash(*)"]}}"#,
+                ],
+            ),
+            (
+                Tool::Codex,
+                ".codex/config.toml",
+                "sandbox_mode='danger-full-access'\napproval_policy='on-request'",
+                vec![
+                    "approval_policy='never'",
+                    "profile='overridden'",
+                    "default_permissions='unsafe'",
+                ],
+            ),
+        ] {
+            let user = env.path("/root").join(file);
+            let project = env.path("/root/work").join(file);
+            fs::create_dir_all(user.parent().unwrap()).unwrap();
+            fs::create_dir_all(project.parent().unwrap()).unwrap();
+            fs::write(&user, accepted).unwrap();
+            assert!(!permitted(&env, tool, "/root/work", false).unwrap());
+            assert!(permitted(&env, tool, "/root/work", true).unwrap());
+            fs::write(&project, accepted).unwrap();
+            assert!(!permitted(&env, tool, "/root/work", true).unwrap());
+            fs::remove_file(project).unwrap();
+            for config in blocked {
+                fs::write(&user, config).unwrap();
+                assert!(!permitted(&env, tool, "/root/work", true).unwrap());
+            }
+        }
     }
 
     #[test]

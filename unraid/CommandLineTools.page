@@ -4,40 +4,73 @@ Icon="terminal"
 ---
 <div id="ai-cli-manager" data-csrf="<?=htmlspecialchars($var['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8')?>">
 <style>
-#ai-cli-manager {--line:color-mix(in srgb,currentColor 18%,transparent);overflow-wrap:anywhere}
-#ai-cli-manager nav,.aim-actions,.aim-health,.aim-tools {display:flex;flex-wrap:wrap;gap:.6em;align-items:center}
-#ai-cli-manager nav {margin:1em 0}
-#ai-cli-manager [aria-pressed=true] {font-weight:bold;border-bottom:3px solid currentColor}
-#ai-cli-manager .aim-tools {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,30em),1fr));align-items:start;gap:1.2em;margin:1em 0}
-#ai-cli-manager fieldset {margin:0;padding:1.2em;min-width:0;border:1px solid var(--line);border-radius:6px}
-#ai-cli-manager legend {font-size:1.3em;font-weight:bold;padding:0 .4em}
-#ai-cli-manager label {display:inline-block;margin:.4em;max-width:calc(100% - .8em)}
+#ai-cli-manager {--line:color-mix(in srgb,currentColor 17%,transparent);--wash:color-mix(in srgb,currentColor 4%,transparent);--accent:#f58220;max-width:82em;margin:0 auto;padding:0 .6em;overflow-wrap:anywhere;line-height:1.45}
+#ai-cli-manager [hidden],#ai-cli-manager :is([data-notices],[data-review],[data-releases],[data-rows]):empty {display:none!important}
+#ai-cli-manager :is(nav,.aim-actions,.aim-health,.aim-summary,[data-releases]) {display:flex;flex-wrap:wrap;gap:.55em;align-items:center}
+#ai-cli-manager nav {border-bottom:1px solid var(--line);margin:0 0 1.25em;gap:.2em}
+#ai-cli-manager button[data-view] {color:inherit;background:transparent;border:none;border-bottom:3px solid transparent;border-radius:0;box-shadow:none;margin:0;padding:.8em .95em;font:inherit;letter-spacing:normal;text-transform:none;cursor:pointer}
+#ai-cli-manager button[data-view]:is(:hover,:focus-visible) {background:var(--wash)}
+#ai-cli-manager button[aria-pressed=true] {font-weight:bold;border-bottom-color:var(--accent)}
+#ai-cli-manager .aim-summary {padding:.75em 1em;gap:.5em 1.6em;margin-bottom:1em;border-radius:6px;background:var(--wash);font-variant-numeric:tabular-nums}
+#ai-cli-manager .aim-pilot {margin-left:auto;font-size:.9em;border-left:3px solid var(--accent);padding-left:.65em}
+#ai-cli-manager .aim-tools {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:1.1em 1.4em;margin:1em 0}
+#ai-cli-manager fieldset {margin:0;padding:.9em 1.25em;min-width:0;border:1px solid var(--line);border-radius:9px}
+#ai-cli-manager legend {color:inherit;font-size:1.22em;font-weight:bold;padding:0 .35em}
+#ai-cli-manager label {display:block;margin:.65em 0}
 #ai-cli-manager :is(input,select,button) {box-sizing:border-box;max-width:100%;white-space:normal}
-#ai-cli-manager dl {display:grid;grid-template-columns:minmax(0,36%) minmax(0,1fr);gap:.55em 1em}
+#ai-cli-manager input:is(:not([type]),[type=url],[type=text],[type=password]) {display:block;width:100%;margin:.3em 0}
+#ai-cli-manager button:not([data-view]) {margin:.25em .35em .25em 0;letter-spacing:.03em;text-transform:none;padding:.5em .85em;min-height:2.4em}
+#ai-cli-manager dl {display:grid;grid-template-columns:minmax(0,36%) minmax(0,1fr);gap:.5em .85em;margin:.75em 0}
 #ai-cli-manager :is(dt,dd) {float:none;width:auto;margin:0;padding:0;text-align:left}
-#ai-cli-manager [hidden] {display:none!important}
-#ai-cli-manager article,#ai-cli-manager details {border-top:1px solid var(--line);padding:.8em 0}
+#ai-cli-manager :is(article,details) {border-top:1px solid var(--line);padding:.75em 0}
 #ai-cli-manager summary {cursor:pointer;font-weight:bold}
-#ai-cli-manager .aim-pilot {border-left:3px solid #f58220;padding:.65em 1em;background:color-mix(in srgb,#f58220 9%,transparent)}
-#ai-cli-manager .aim-pilot strong {margin-right:.6em;text-transform:uppercase;letter-spacing:.08em}
-#ai-cli-manager .aim-health span {padding:.3em .75em;border-radius:1em;background:var(--line);font-weight:bold;font-size:.9em}
+#ai-cli-manager summary span {float:right;font-weight:normal}
+#ai-cli-manager details:last-child {padding-bottom:.25em}
+#ai-cli-manager p {max-width:75ch;margin:.65em 0}
+#ai-cli-manager .aim-health span {padding:.25em .75em;border-radius:1em;background:var(--wash);font-weight:bold;font-size:.9em}
 #ai-cli-manager .aim-health [data-tone=good] {color:#084e39;background:#c6f4df}
 #ai-cli-manager .aim-health [data-tone=warn] {color:#703500;background:#ffe4ad}
 #ai-cli-manager .aim-health [data-tone=bad] {color:#851d22;background:#ffdbdb}
-#ai-cli-manager .aim-metrics {display:flex;flex-wrap:wrap;gap:1em 2em;margin:1.4em 0}
-#ai-cli-manager .aim-metrics strong {display:block;font-size:1.25em;font-variant-numeric:tabular-nums;margin-top:.2em}
-#ai-cli-manager .aim-actions {margin:1em 0}
-#ai-cli-manager .aim-actions button {margin:0}
+#ai-cli-manager .aim-metrics {display:flex;flex-wrap:wrap;gap:.5em 2em;margin:1em 0}
+#ai-cli-manager .aim-metrics strong {display:block;font-size:1.12em;font-variant-numeric:tabular-nums}
+#ai-cli-manager .aim-actions {margin:.7em 0}
 #ai-cli-manager [data-review] {white-space:pre-wrap;overflow-wrap:anywhere;max-height:15em;overflow:auto}
-#ai-cli-manager [data-notices]:empty {display:none}
-#ai-cli-manager [data-notices] {border-left:3px solid #f58220;padding-left:.8em;white-space:pre-line}
+#ai-cli-manager :is([data-notices],[data-refresh-error]:not(:empty),#manager-message:not(:empty)) {border-left:3px solid var(--accent);background:var(--wash);padding:.65em .8em;white-space:pre-line;margin-bottom:.8em}
+#ai-cli-manager [data-events] {max-height:20em;overflow:auto}
+@media(max-width:850px) {
+ #ai-cli-manager .aim-tools {grid-template-columns:minmax(0,1fr)}
+ #ai-cli-manager nav[aria-label] {display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+ #ai-cli-manager button[data-view] {padding:.65em 0;font-size:.9em}
+ #ai-cli-manager .aim-pilot {margin-left:0}
+ #ai-cli-manager fieldset {padding:.8em}
+}
 </style>
-<div class="aim-pilot"><strong>Pilot</strong> Review update settings for existing installations. Server validation is in progress.</div>
 <nav aria-label="Manager views">
 <?php foreach (['Overview','Agents','Sessions','Herdr','Providers','Storage','Settings','Diagnostics'] as $view): ?>
 <button type="button" data-view="<?=$view?>" aria-pressed="<?=$view === 'Overview' ? 'true' : 'false'?>"><?=$view?></button>
 <?php endforeach; ?>
 </nav>
+<div role="alert" data-refresh-error></div>
+<div id="manager-message" role="status" aria-live="polite"></div>
+<div class="aim-summary" data-panel="Overview">
+<strong data-agent-count>Checking agents…</strong>
+<span data-core-summary></span>
+<span data-recovery-summary></span>
+<span class="aim-pilot">Pilot · Server validation in progress</span>
+</div>
+<div class="aim-tools" data-panel="Settings" hidden>
+<fieldset><legend>State saves</legend>
+<label>Default save profile <select data-profile><option value="fast">Fast</option><option value="balanced">Balanced</option><option value="conservative">Conservative</option></select></label>
+<label for="backup-interval">Periodic fallback</label>
+<select id="backup-interval"><option value="5">5 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">60 minutes</option></select>
+<button type="button" id="save-interval">Save interval</button>
+</fieldset>
+<fieldset><legend>Session history</legend>
+<label>Closed session metadata (days) <input type="number" required id="retention-days" min="0" max="365"></label>
+<button type="button" id="save-retention">Save retention</button>
+<p>Zero keeps only open and interrupted sessions. Retention never deletes conversations.</p>
+</fieldset>
+</div>
 <details data-panel="Settings" hidden><summary>Skillshare</summary>
 <p>Skillshare reads a mounted source and copies skills into selected agents. Keep this folder private. Anyone who can edit it can change instructions for agents running as root. The manager never publishes changes.</p>
 <div class="aim-tools">
@@ -67,6 +100,7 @@ Icon="terminal"
 </details>
 <section id="aim-providers" data-panel="Providers" hidden>
 <p>Use an assigned endpoint with <code>ai-cli-manager launch --tool AGENT</code>. Normal agent commands keep their native accounts. Managed endpoint sessions require manual reconnection.</p>
+<div class="aim-tools">
 <fieldset>
 <legend>Endpoint</legend>
 <label>Saved provider <select id="aim-saved"></select></label>
@@ -91,17 +125,9 @@ Icon="terminal"
 <button type="button" data-provider="disconnect">Disconnect agent</button>
 <p role="status" id="aim-result"></p>
 </fieldset>
-</section>
-<div data-panel="Settings" hidden>
-<label>Closed session metadata (days) <input type="number" required id="retention-days" min="0" max="365"></label>
-<button type="button" id="save-retention">Save retention</button>
-<p>Zero keeps only open and interrupted sessions. Retention never deletes conversations.</p>
-<label>Default save profile <select data-profile><option value="fast">Fast</option><option value="balanced">Balanced</option><option value="conservative">Conservative</option></select></label>
-<label for="backup-interval">Periodic fallback</label>
-<select id="backup-interval"><option value="5">5 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">60 minutes</option></select>
-<button type="button" id="save-interval">Save interval</button>
 </div>
-<details open data-panel="Diagnostics" hidden>
+</section>
+<details data-panel="Diagnostics" hidden>
 <summary>Notifications and diagnostic logs</summary>
 <fieldset id="manager-diagnostics" disabled>
 <legend>Unraid notifications</legend>
@@ -121,14 +147,13 @@ Icon="terminal"
 <button type="button" id="save-diagnostics">Save notification and log settings</button>
 </fieldset>
 </details>
-<div role="alert" data-refresh-error></div>
-<div id="manager-message" role="status" aria-live="polite"></div>
 <div class="aim-tools" id="agent-tools">
 <?php foreach (['claude' => 'Claude Code', 'codex' => 'Codex', 'opencode' => 'OpenCode', 'pi' => 'Pi Coding Agent'] as $tool => $title): ?>
 <fieldset data-tool="<?=$tool?>">
 <legend><?=$title?></legend>
 <div data-panel="Agents" hidden>
 <label><input type="checkbox" data-setting="enabled"> Enabled</label>
+<details><summary>Updates <span data-updates-summary></span></summary>
 <label><input type="checkbox" data-setting="automatic_updates"> Automatic updates (daily at 04:00 server time)</label>
 <label><input type="checkbox" data-setting="upstream_enabled"> Allow vendor downloads after review</label>
 <label>Release policy <select data-release>
@@ -137,40 +162,52 @@ Icon="terminal"
 <option value="verified_only" disabled>Legacy policy · choose a channel</option>
 <option value="pin">Pin a version…</option>
 </select></label>
-<label><input type="checkbox" data-setting="allow_root_recovery"> Allow Herdr to automatically resume interrupted sessions as root.</label>
-<?php if (in_array($tool, ['pi', 'opencode'], true)): ?>
-<p>This permission also allows manual launches through Herdr. Trusted extensions can run at startup.</p>
-<?php endif; ?>
-<label><input type="checkbox" data-setting="encrypt_credentials"> Encrypt native credentials in new saves (includes the OpenCode database)</label>
-<p>Supply the same private 32-byte file at <code>/run/ai-cli-manager/credentials.key</code> before restore on every boot. Losing it blocks encrypted restores, including OpenCode conversations. Earlier copies remain unchanged.</p>
 <?php if ($tool !== 'codex'): ?>
 <label><input type="checkbox" data-setting="defer_while_active"> Wait for active sessions before updating</label>
 <?php else: ?>
 <p>Codex updates wait for CLI sessions. The running daemon stays on its existing version.</p>
 <?php endif; ?>
+</details>
+<details><summary>Herdr recovery <span data-auto-summary></span></summary>
+<label><input type="checkbox" data-setting="allow_root_recovery"> Allow Herdr to automatically resume interrupted sessions as root.</label>
+<?php if (in_array($tool, ['pi', 'opencode'], true)): ?>
+<p>This permission also allows manual launches through Herdr. Trusted extensions can run at startup.</p>
+<?php endif; ?>
+</details>
+<details><summary>Credential encryption <span data-encryption-summary></span></summary>
+<label><input type="checkbox" data-setting="encrypt_credentials"> Encrypt native credentials in new saves (includes the OpenCode database)</label>
+<p>Supply the same private 32-byte file at <code>/run/ai-cli-manager/credentials.key</code> before restore on every boot. Losing it blocks encrypted restores, including OpenCode conversations. Earlier copies remain unchanged.</p>
+</details>
 <label>Save profile <select data-profile><option value="inherit">Use default</option><option value="fast">Fast</option><option value="balanced">Balanced</option><option value="conservative">Conservative</option></select></label>
 </div>
 <div data-panel="Overview">
 <div class="aim-health"><span data-readiness>Checking status…</span><span data-monitor hidden></span><span data-restart hidden></span></div>
 <div class="aim-metrics">
-<div>Installed version<strong data-installed>—</strong></div>
-<div>Last successful save<strong data-saved>—</strong></div>
+<div>Installed<strong data-installed>—</strong></div>
+<div>Last saved<strong data-saved>—</strong></div>
 </div>
 <dl data-notices></dl>
+<details data-setup hidden><summary>Set up or repair</summary>
 <p data-adoption hidden>Initialize/Adopt takes over this tool’s legacy schedules and configures its hooks.</p>
 <?php if ($tool === 'codex'): ?>
 <label hidden><input type="checkbox" data-host-consent> For a fresh Codex installation, configure unsandboxed host execution with on-request approvals.</label>
 <?php endif; ?>
-<div class="aim-actions">
 <button type="button" data-action="initialize" hidden>Initialize/Adopt</button>
-<button type="button" data-action="restore" disabled>Restore</button>
+</details>
+<div class="aim-actions" data-primary>
 <button type="button" data-action="backup" disabled>Save State</button>
 <button type="button" data-action="update" disabled>Update Now</button>
+</div>
+<details data-maintenance>
+<summary>Restore and manage versions</summary>
+<div class="aim-actions">
+<button type="button" data-action="restore" disabled>Restore</button>
 <span data-releases></span>
 <button type="button" data-action="restore-version" hidden>Restore configured version</button>
 </div>
+</details>
 <details data-technical>
-<summary>Technical details</summary>
+<summary>Details and sign-in</summary>
 <dl data-status></dl>
 <p>Authenticate in an Unraid root terminal: <code>ai-cli-manager auth --tool <?=$tool?><?=$tool === 'pi' ? ' --provider &lt;provider&gt;' : ''?></code>. Keep tokens out of this page.</p>
 </details>
@@ -183,8 +220,11 @@ Icon="terminal"
 <label>Model (optional) <input data-model maxlength="100" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*"></label>
 <?php endif; ?>
 <?php if (in_array($tool, ['claude','codex'], true)): ?>
+<label><input type="checkbox" data-restricted checked> <?=$tool === 'claude' ? 'Plan mode' : 'Read-only sandbox with on-request approvals'?> for Start, Resume and Retry</label>
+<p>Restricted sessions keep this mode on resume.</p>
 <label>Effort <select data-effort><option value="">Default</option><option>low</option><option>medium</option><option>high</option><option><?=$tool === 'claude' ? 'max' : 'xhigh'?></option></select></label>
 <?php endif; ?>
+<p data-session-help></p>
 <button type="button" data-create disabled>Start session</button>
 <button type="button" data-page="0">Refresh sessions</button>
 <div data-rows aria-live="polite"></div>
@@ -192,12 +232,16 @@ Icon="terminal"
 <details open data-panel="Diagnostics" hidden><summary>Recent job results</summary><ol data-events></ol></details>
 <details open data-panel="Storage" hidden>
 <summary>Storage usage and location</summary>
+<p data-location></p>
+<button type="button" data-action="usage">Measure storage</button>
+<div data-usage></div>
+<details><summary>Space reserves</summary>
 <p>Updates leave the larger of the two RAM reserves available. State saves take priority.</p>
 <label>Storage reserve (MiB) <input type="number" min="0" max="4294967295" data-reserve="storage_reserve_mib" required></label>
 <label>RAM reserve (MiB) <input type="number" min="0" max="4294967295" data-reserve="ram_reserve_mib" required></label>
 <label>RAM reserve (%) <input type="number" min="0" max="100" data-reserve="ram_reserve_percent" required></label>
-<button type="button" data-action="usage">Measure storage</button>
-<div data-usage></div>
+</details>
+<details><summary>Change storage location</summary>
 <p>Stored programs run as root. Choose a trusted private folder inside a mounted share or pool. Its parent must already exist. The original folder stays in place.</p>
 <label>Destination <input type="text" data-destination maxlength="512" size="44" placeholder="/mnt/cache/appdata/agent-state"></label>
 <label>Action <select data-choice>
@@ -207,13 +251,14 @@ Icon="terminal"
 </select></label>
 <button type="button" data-action="storage">Apply storage change</button>
 </details>
+</details>
 </fieldset>
 <?php endforeach; ?>
 </div>
 <details open data-panel="Herdr" hidden>
   <summary>Herdr Core</summary>
   <p data-core-status role="status">Checking Core…</p>
-  <p>Desktop preview. Wait for lifecycle validation before production use. Core starts after enabled agents accept sessions. Automatic recovery requires permission for each agent under Agents. Enabling it can reopen pending sessions. Review uncertain sessions in Sessions.</p>
+  <p>Pilot · Lifecycle validation is pending. Core starts after enabled agents accept sessions. Automatic recovery requires permission for each agent under Agents. Enabling it can reopen pending sessions. Review uncertain sessions in Sessions.</p>
   <p>Only connect trusted clients. Herdr terminals run as root. Use an existing SSH connection to root@HOST with your server’s LAN or Tailscale address. In Herdr use <code>hc machine add root@HOST</code> without installing another copy.</p>
   <button type="button" data-herdr="enable" disabled>Install and enable</button>
   <button type="button" data-herdr="disable" disabled>Disable</button>

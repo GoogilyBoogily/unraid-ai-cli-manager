@@ -17,6 +17,7 @@ use std::{
 };
 
 pub(crate) mod recovery;
+use recovery::codex::{Resume, Resumes};
 pub(crate) const FILE: &str = ".ai-cli-manager-sessions.json";
 const LIMIT: u64 = 8 * 1024 * 1024;
 const INVALID: ManagerError =
@@ -188,7 +189,19 @@ pub(crate) fn observe(environment: &Environment, tool: Tool, days: u16) -> Resul
     if !environment.path(tool.marker()).is_file() {
         return Ok(());
     }
-    let owner = process::agent_ancestor(environment, tool)?;
+    let origin = process::agent_ancestor(environment, tool)?;
+    let daemon = matches!(origin, process::HookOrigin::Daemon);
+    let owner = match origin {
+        process::HookOrigin::Client(pid) => Some(pid),
+        process::HookOrigin::Daemon if tool == Tool::Codex => {
+            let resumes = Resumes::scan(environment)?;
+            match resumes.get(environment, &hook.session_id, &hook.cwd) {
+                Some(Resume::Unique(pid, _)) => Some(pid.clone()),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
     let boot = boot()?;
     let _lock = lock(environment, tool)?;
     let now = timestamp()?;
@@ -236,7 +249,7 @@ pub(crate) fn observe(environment: &Environment, tool: Tool, days: u16) -> Resul
         if previous.boot == boot
             && previous.owner != owner
             && let Some(previous_owner) = &previous.owner
-            && process::alive(previous_owner)?
+            && client_alive(environment, tool, previous_owner)? == Some(true)
         {
             conflict = true;
             if !matches!(event, Event::SessionStart) {
@@ -277,6 +290,11 @@ pub(crate) fn observe(environment: &Environment, tool: Tool, days: u16) -> Resul
     }
     write_live(&location(environment, tool)?, &bytes)?;
     drop(_lock);
+    // The daemon can serve other clients. A matching resume request is
+    // useful in the session list but cannot acknowledge a recovery claim.
+    if daemon {
+        update.owner = None;
+    }
     update.cwd = reported_cwd;
     if std::env::var_os("AIM_PROVIDER_SESSION").is_some() {
         return recovery::conflict(environment, tool, &update.session_id);
@@ -338,6 +356,21 @@ pub(crate) fn snapshot(environment: &Environment, tool: Tool, destination: &Path
     )
 }
 
+fn client_alive(env: &Environment, tool: Tool, pid: &ProcessIdentity) -> Result<Option<bool>> {
+    if !process::alive(pid)? {
+        return Ok(Some(false));
+    }
+    // Older indexes could store the shared Codex daemon as the owner.
+    if tool == Tool::Codex {
+        let exe = fs::read_link(format!("/proc/{}/exe", pid.identifier))
+            .context("cannot inspect Codex executable")?;
+        if !process::codex_client(env, &exe) {
+            return Ok(None);
+        }
+    }
+    Ok(Some(true))
+}
+
 pub(crate) fn list(environment: &Environment, tool: Tool, offset: u32) -> Result<Value> {
     let settings = environment.settings()?;
     if !settings.tool(tool).initialized || !environment.path(tool.marker()).is_file() {
@@ -354,6 +387,11 @@ pub(crate) fn list(environment: &Environment, tool: Tool, offset: u32) -> Result
         timestamp()?,
     )?;
     let recovery = recovery::summary(environment, tool)?;
+    let resumes = if tool == Tool::Codex && !index.sessions.is_empty() {
+        Resumes::scan(environment)?
+    } else {
+        Resumes::default()
+    };
     let mut rows = Vec::new();
     for session in index.sessions.iter().skip(offset as usize).take(20) {
         let state = match session.state {
@@ -361,17 +399,40 @@ pub(crate) fn list(environment: &Environment, tool: Tool, offset: u32) -> Result
             State::Ended => "ended",
             State::Open if session.boot != boot => "interrupted",
             State::Open => match &session.owner {
-                Some(owner) => match process::alive(owner) {
-                    Ok(true) => "running",
-                    Ok(false) => "interrupted",
-                    Err(_) => "unconfirmed",
+                Some(owner) => match client_alive(environment, tool, owner) {
+                    Ok(Some(true)) => "running",
+                    Ok(Some(false)) => "interrupted",
+                    _ => "unconfirmed",
                 },
                 None => "unconfirmed",
             },
         };
-        let command = tool.adapter().hooks.as_ref().and_then(|hooks| hooks.resume);
-        rows.push(json!({"recovery":recovery["sessions"][&session.session_id],"session_id":session.session_id,"cwd":session.cwd,"last_activity":session.last_activity,"state":state,
-            "resume":command.map(|prefix| format!("{prefix} {}",session.session_id))}));
+        let state = match resumes.get(environment, &session.session_id, &session.cwd) {
+            Some(Resume::Unique(pid, _))
+                if state == "running" && session.owner.as_ref() != Some(pid) =>
+            {
+                "unconfirmed"
+            }
+            Some(Resume::Unique(pid, _))
+                if session.boot != boot || session.owner.as_ref() != Some(pid) =>
+            {
+                "resuming"
+            }
+            Some(Resume::Ambiguous) => "unconfirmed",
+            _ => state,
+        };
+        let record = &recovery["sessions"][&session.session_id];
+        let command = tool.adapter().hooks.as_ref().and_then(|hooks| {
+            let prefix = hooks.resume?;
+            let mut command = format!("{prefix} {}", session.session_id);
+            if record["preferences"]["restricted"] == true {
+                command.push(' ');
+                command.push_str(&recovery::restricted_args(tool)?.join(" "));
+            }
+            Some(command)
+        });
+        rows.push(json!({"recovery":record,"session_id":session.session_id,"cwd":session.cwd,"last_activity":session.last_activity,"state":state,
+            "resume":command}));
     }
     Ok(
         json!({"schema_version":1,"recovery_dirty":recovery["dirty"],"tool":tool,"sessions":rows,"total":index.sessions.len(),"offset":offset}),

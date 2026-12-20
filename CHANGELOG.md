@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.4 — Development
+
+- Simplify the Unraid overview and group agent settings, session details and storage actions.
+- Offer Claude plan mode and Codex read-only mode for dashboard launches and retain those choices on recovery.
+- Report local sign-in evidence separately from state readiness. Avoid treating a shared Codex daemon as a running conversation.
+- Before downgrading, read the [recovery journal compatibility notes](docs/herdr-integration.md#restricted-launches).
+
 ## 0.9.3 — Development
 
 - Fix a hang in the Herdr SSH connector when a client waits for a reply while keeping its input stream open. Verify two requests over the same connection.

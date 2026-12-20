@@ -462,3 +462,36 @@ fn session_actions_require_authenticated_post_and_keep_input_off_argv() {
         assert_eq!(validate(bad, true, "POST", "token")["rejected"], true);
     }
 }
+
+#[test]
+fn restricted_mode_only_reaches_supported_launches_as_a_boolean() {
+    let submit = |tool: &str, action: &str, restricted: Value| {
+        let payload = json!({"action":action,"tool":tool,"confirm":true,"restricted":restricted});
+        validate(
+            json!({"action":"session","payload":payload,"csrf_token":"token"}),
+            true,
+            "POST",
+            "token",
+        )
+    };
+    for tool in ["claude", "codex"] {
+        for action in ["create", "resume", "retry"] {
+            for restricted in [true, false] {
+                let result = submit(tool, action, json!(restricted));
+                let body: Value = serde_json::from_str(result["stdin"].as_str().unwrap()).unwrap();
+                assert_eq!(body["restricted"], restricted);
+            }
+        }
+    }
+    for invalid in [json!(null), json!("true"), json!(1), json!([])] {
+        assert_eq!(submit("claude", "create", invalid)["rejected"], true);
+    }
+    for (tool, action) in [
+        ("pi", "create"),
+        ("opencode", "retry"),
+        ("codex", "stop"),
+        ("claude", "organize"),
+    ] {
+        assert_eq!(submit(tool, action, json!(true))["rejected"], true);
+    }
+}

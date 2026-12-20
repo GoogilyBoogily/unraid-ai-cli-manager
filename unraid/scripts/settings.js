@@ -73,13 +73,35 @@
     badge.textContent = label;
     badge.dataset.tone = tone;
   }
+  function signIn(tool) {
+    return {
+      unverified: 'Credentials saved · sign-in unverified',
+      file_present: 'Credentials saved · sign-in unverified',
+      missing_or_external: 'No local credentials. Check terminal sign-in.',
+      refresh_required: 'Refresh needed. Check sign-in in a terminal.',
+      expired: 'Credentials expired. Sign in again.',
+      invalid: 'Invalid credentials file. Check terminal sign-in.',
+      unsupported: 'Sign-in check unavailable'
+    }[tool.authentication_evidence || tool.authentication] || 'Unable to check credentials';
+  }
   function overview(section, tool) {
     const unavailable = tool.status_unavailable;
     const setup = unavailable || !tool.settings.initialized;
     const repair = tool.hook_health === 'Missing' || tool.errors.some(error =>
       ['migration_recovery_required', 'native_update_policy_changed'].includes(error.code));
+    section.querySelector('[data-setup]').hidden = !setup && !repair;
+    section.querySelector('[data-primary]').hidden = setup;
+    section.querySelector('[data-maintenance]').hidden = setup;
+    section.querySelector('.aim-metrics').hidden = setup && !tool.versions?.installed;
+    section.querySelector('[data-location]').textContent = unavailable ? 'Storage unavailable' : tool.storage_path;
     section.querySelector('[data-action="initialize"]').hidden = !setup && !repair;
     section.querySelector('[data-adoption]').hidden = !setup && !repair;
+    const settings = tool.settings;
+    const toggle = value => value ? 'On' : 'Off';
+    section.querySelector('[data-auto-summary]').textContent = unavailable ? 'Unknown' : toggle(settings.allow_root_recovery);
+    section.querySelector('[data-encryption-summary]').textContent = unavailable ? 'Unknown' : toggle(settings.encrypt_credentials);
+    section.querySelector('[data-updates-summary]').textContent = unavailable ? 'Unknown' :
+      !settings.upstream_enabled ? 'Paused' : settings.automatic_updates ? 'Automatic' : 'Manual';
     const consent = section.querySelector('[data-host-consent]');
     if (consent) {
       consent.closest('label').hidden = !setup;
@@ -87,16 +109,17 @@
     }
     section.querySelector('[data-installed]').textContent = unavailable ? '—' : tool.versions.installed || 'Missing';
     section.querySelector('[data-saved]').textContent = unavailable ? '—' : date(tool.last_successful_backup);
-    const readiness = unavailable ? 'Status unavailable' : tool.readiness.replaceAll('_', ' ');
+    const readiness = unavailable ? 'Status unavailable' : setup ? 'Not set up' :
+      tool.readiness === 'ready' ? 'State ready' : tool.readiness.replaceAll('_', ' ');
     const tone = {ready: 'good', needs_attention: 'bad', disabled: 'neutral'}[tool.readiness] || 'warn';
     indicator(section, '[data-readiness]', readiness.charAt(0).toUpperCase() + readiness.slice(1) +
       (tool.operation === 'busy' ? ' · Busy' : ''), unavailable ? 'bad' : tone);
     const monitor = tool.monitor;
     const state = monitor?.error ? 'Error' : !monitor?.watching ? 'Inactive' : monitor.pending ? 'Save pending' : 'Watching';
-    indicator(section, '[data-monitor]', unavailable ? '' : 'Monitor · ' + state,
+    indicator(section, '[data-monitor]', unavailable || !tool.settings.enabled ? '' : 'Monitor · ' + state,
       monitor?.error ? 'bad' : !monitor?.watching || monitor.pending ? 'warn' : 'good');
     indicator(section, '[data-restart]', unavailable || tool.readiness === 'restart_required' ? '' :
-      tool.restart_required ? 'Restart required' : 'No restart needed', tool.restart_required ? 'warn' : 'neutral');
+      tool.restart_required ? 'Restart required' : '', 'warn');
   }
   function refresh() {
     if (submitting) return;
@@ -115,8 +138,18 @@
       if (submitting) return;
       renderSkillshare(status.tools);
       const core = status.herdr;
+      const agents = Object.values(status.tools);
+      const enabled = agents.filter(tool => tool.settings?.enabled);
+      const unknown = agents.some(tool => tool.status_unavailable);
+      const recovering = enabled.filter(tool => tool.settings.allow_root_recovery);
+      root.querySelector('[data-agent-count]').textContent = unknown ? 'Agent status incomplete' :
+        enabled.length ? enabled.filter(tool => tool.readiness === 'ready').length + ' of ' + enabled.length + ' enabled agents · State ready' : 'No agents enabled';
+      root.querySelector('[data-recovery-summary]').textContent = unknown ? 'Recovery status incomplete' :
+        'Auto recovery · ' + (recovering.length ? recovering.length + ' opted in' : 'Off');
+      root.querySelector('[data-core-summary]').textContent = 'Herdr · Unknown';
       if (core) {
         const state = core.busy ? 'Working' : core.ready ? 'Ready' : core.enabled ? 'Waiting' : 'Disabled';
+        root.querySelector('[data-core-summary]').textContent = 'Herdr · ' + (core.error ? 'Needs attention' : state);
         root.querySelector('[data-core-status]').textContent =
           `Core ${core.version} · ${state} · Tailscale interface ${core.tailscale_interface ? 'detected' : 'not detected'}` +
           (core.error ? ` · ${core.error}` : '');
@@ -148,6 +181,14 @@
         const panel = section.querySelector('[data-sessions]');
         panel.toggleAttribute('data-unavailable', tool.capabilities?.session_discovery === false);
         panel.hidden = panel.hasAttribute('data-unavailable') || root.querySelector('[data-view="Sessions"]').getAttribute('aria-pressed') !== 'true';
+        const needsConsent = ['pi', 'opencode'].includes(section.dataset.tool) && tool.root_recovery_consent_required;
+        const blocker = tool.status_unavailable ? 'Agent status unavailable.' :
+          !tool.settings.initialized ? 'Set up this agent in Overview.' :
+          tool.session_warning || tool.session_recovered ? 'Review the session index warning in Overview.' :
+          !core?.ready ? 'Check Herdr Core and agent readiness in Overview.' :
+          !tool.accepting_sessions ? 'Check agent readiness in Overview. ' + signIn(tool) :
+          needsConsent ? 'Review the Herdr recovery permission under Agents.' : '';
+        panel.querySelector('[data-session-help]').textContent = blocker || signIn(tool);
         if (tool.status_unavailable) {
           section.querySelector('[data-action="restore-version"]').hidden = true;
           field(notices, 'Status unavailable', tool.errors.map(error => error.error).join(' '));
@@ -159,7 +200,7 @@
           return;
         }
         panel.querySelectorAll('input, select').forEach(input => { input.disabled = false; });
-        panel.querySelector('[data-create]').disabled = !tool.settings.initialized || !core?.ready || !tool.accepting_sessions || panel.hasAttribute('aria-busy');
+        panel.querySelector('[data-create]').disabled = !!blocker || panel.hasAttribute('aria-busy');
         section.querySelector('[data-page]').disabled = !tool.settings.initialized;
         section.querySelectorAll('[data-destination], [data-choice]').forEach(control => { control.disabled = false; });
         for (const item of tool.events) {
@@ -195,7 +236,7 @@
         if (tool.updates?.pending.length && tool.updates.pending.at(-1) !== tool.versions.cached) {
           field(notices, 'Update recovery', 'The last requested version differs from the saved release. Check the installed version and save state before accepting.');
         }
-        if (tool.updates?.acceptance_required) field(notices, 'Updates paused', 'Review the saved release and accept it before the next update.');
+        if (tool.updates?.acceptance_required) field(notices, 'Updates paused', 'Review the saved release under Restore and manage versions.');
         if (tool.updates?.pending.length && tool.versions.installed && tool.versions.installed === tool.versions.cached) {
           versionButton('accept-version', tool.versions.installed, 'Accept');
         }
@@ -226,9 +267,10 @@
         if (tool.session_recovered) field(notices, 'Session recovery', 'A damaged index was preserved in RAM. Review it before reboot.');
         if (tool.session_warning) field(notices, 'Session metadata', 'Tracking failed. Check the index and hook input before recovery.');
         field(list, 'Operational', tool.operational ? 'Yes' : 'No');
-        field(tool.authentication === 'file_present' ? list : notices, 'Authentication', {file_present: 'Credential file present, sign-in unverified', missing_or_external: 'No local credential file. Check terminal sign-in.', invalid: 'Invalid credential file', unsupported: 'Unsupported', unknown: 'Unknown'}[tool.authentication]);
+        const authWarning = !['file_present','unverified','unsupported'].includes(tool.authentication_evidence || tool.authentication);
+        field(tool.settings.enabled && authWarning ? notices : list, 'Sign-in', signIn(tool));
         field(list, 'Conversation state', {state_ready: 'Ready for a resume attempt', previous_generation: 'Previous recovery point', unavailable: 'Unavailable'}[tool.conversation_recovery]);
-        field(tool.accepting_sessions ? list : notices, 'Accepting new sessions', tool.accepting_sessions ? 'Yes' : 'Wait or review status');
+        field(list, 'Session prerequisites', tool.accepting_sessions ? 'Met · project permissions checked at launch' : 'Pending');
         if (tool.release_integrity) field(list, 'Release integrity policy', tool.release_integrity === 'pinned' ? 'Archive SHA-256 pinned' : 'GitHub release digest only');
         field(list, 'Server compatibility', tool.vendor_approved ? 'Pilot tested' : 'Unverified');
         field(list, 'Running CLI', tool.versions.running.join(', ') || 'None');
@@ -310,7 +352,17 @@
       await refresh();
     }
   }
-  const launchWarning = 'Launch as root with the native account? Trusted project code and extensions can run on startup.';
+  function launchSession(panel, offset, payload, preferences) {
+    const choice = panel.querySelector('[data-restricted]');
+    let mode = 'native permissions';
+    if (choice) {
+      payload.restricted = choice.checked || preferences?.restricted === true;
+      if (payload.restricted) mode = panel.closest('[data-tool]').dataset.tool === 'claude'
+        ? 'plan mode' : 'a read-only sandbox with on-request approvals';
+    }
+    changeSession(panel, offset, payload, 'Launch as root using ' + mode +
+      '? Trusted project code and extensions can run on startup.');
+  }
   function sessionControls(card, panel, offset, entry, tool) {
     const {instance, intent, alias, group, project} = entry.recovery;
     const id = entry.session_id;
@@ -322,9 +374,9 @@
       if (category !== null) submit('organize', {name: name.trim() || null, group: category.trim() || null});
     });
     if (instance) control(card, 'Stop', () => submit('stop', {instance}, 'Stop ' + id + ' in Herdr? Unsaved work may be lost.'));
-    if (['closed','review','pending'].includes(intent) && entry.state !== 'running') {
+    if (['closed','review','pending'].includes(intent) && !['running','resuming'].includes(entry.state)) {
       const closed = intent === 'closed';
-      control(card, closed ? 'Resume' : 'Retry', () => submit(closed ? 'resume' : 'retry', {}, launchWarning));
+      control(card, closed ? 'Resume' : 'Retry', () => launchSession(panel, offset, {id, action: closed ? 'resume' : 'retry'}, entry.recovery.preferences));
       if (intent === 'pending' && ['claude','codex'].includes(tool)) control(card, 'Remap', () => {
         const cwd = window.prompt('New absolute project directory', project);
         if (cwd) submit('remap', {cwd}, 'Allow automatic recovery as root in ' + cwd + '?');
@@ -349,6 +401,14 @@
       for (const entry of report.sessions) {
         const card = document.createElement('article');
         const info = document.createElement('dl');
+        const heading = document.createElement('strong');
+        const state = entry.state === 'resuming' ? 'Resume requested · unconfirmed' : entry.state;
+        heading.textContent = (entry.recovery?.alias || entry.cwd) + ' · ' + state;
+        const details = document.createElement('details');
+        const summary = document.createElement('summary');
+        summary.textContent = 'Session details and clipboard';
+        details.append(summary, info);
+        card.append(heading, details);
         field(info, 'Session', entry.session_id);
         field(info, 'Working directory', entry.cwd);
         if (entry.recovery) {
@@ -356,6 +416,7 @@
           if (alias) field(info, 'Display name', alias);
           if (group) field(info, 'Group', group);
           if (name) field(info, 'Terminal', name);
+          if (preferences?.restricted) field(info, 'Launch mode', tool === 'claude' ? 'Plan' : 'Read-only · on-request approvals');
           if (preferences?.model) field(info, 'Model', preferences.model);
           if (preferences?.effort) field(info, 'Effort', preferences.effort);
           if (attempts) field(info, 'Retry count', attempts);
@@ -365,10 +426,9 @@
           if (entry.recovery.title) field(info, 'Title', entry.recovery.title);
         }
         field(info, 'Last observed', date(entry.last_activity) + ' · ' + entry.state);
-        card.append(info);
         for (const [label, value] of [['ID', entry.session_id], ['directory', entry.cwd], ['resume command', entry.resume]]) {
           if (value == null) continue;
-          control(card, 'Copy ' + label, async () => {
+          control(details, 'Copy ' + label, async () => {
             try {
               await navigator.clipboard.writeText(value);
               message.textContent = 'Copied ' + label + '.';
@@ -387,8 +447,8 @@
       const cwd = panel.querySelector('[data-cwd]');
       const model = panel.querySelector('[data-model]');
       if (!cwd.reportValidity() || (model && !model.reportValidity())) return;
-      changeSession(panel, 0, {action: 'create', cwd: cwd.value, model: model?.value || null,
-        effort: panel.querySelector('[data-effort]')?.value || null}, launchWarning);
+      launchSession(panel, 0, {action: 'create', cwd: cwd.value, model: model?.value || null,
+        effort: panel.querySelector('[data-effort]')?.value || null});
     });
     panel.addEventListener('toggle', () => {
       if (panel.open) sessions(panel, 0);

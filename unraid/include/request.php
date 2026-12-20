@@ -42,6 +42,11 @@ function ai_manager_request(array $request, bool $authenticated, string $method,
             ($payload['action'] !== 'organize' && ($payload['confirm'] ?? null) !== true)) {
             throw new InvalidArgumentException('Confirm a supported session operation');
         }
+        if (array_key_exists('restricted', $payload) &&
+            (!is_bool($payload['restricted']) || !in_array($payload['tool'], ['claude','codex'], true) ||
+             !in_array($payload['action'], ['create','resume','retry'], true))) {
+            throw new InvalidArgumentException('Invalid launch mode');
+        }
         return ['arguments' => ['session'], 'stdin' => json_encode($payload, JSON_THROW_ON_ERROR)];
     }
     if ($action === 'skillshare') {

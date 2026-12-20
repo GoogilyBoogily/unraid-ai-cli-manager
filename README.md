@@ -6,11 +6,11 @@ One Unraid plugin for root's host-native Claude Code, Codex, OpenCode and Pi Cod
 
 **Pilot build. Server validation is in progress.** Installation and adoption have been exercised on one Unraid 7.4.1 host. The package targets x86_64 Unraid 7.3.4 through major version 7. Unraid 8 and prerelease OS versions are excluded. Compatibility bounds aren't a claim that every accepted version has been tested.
 
-## Dashboard in 0.8.0
+## Dashboard in 0.9.4
 
-Open **Settings → AI Agent Manager**. Use **Agents** for per-tool policy, **Herdr** for Core, **Settings** for global timing, retention and Skillshare, and **Diagnostics** for alerts and job results.
+Open **Settings → AI Agent Manager**. Overview shows state readiness and save activity. Expand **Details and sign-in** to check local credentials or **Restore and manage versions** for rollback. Use **Agents** for per-tool policy, **Herdr** for Core, **Settings** for global timing, retention and Skillshare, and **Diagnostics** for alerts and job results.
 
-In **Sessions**, expand an agent and enter an absolute, existing project directory without symlinks. Start runs the managed launcher as root with native credentials. Check project trust and billing first. Use Herdr for interaction. A new terminal appears in the session list after the agent reports its ID. Until then, check Herdr before starting another.
+In **Sessions**, expand an agent and enter an absolute, existing project directory without symlinks. Start runs the managed launcher as root with native credentials. The page selects [restricted launches](docs/herdr-integration.md#restricted-launches) by default for Claude and Codex. Check project trust and billing first. Use Herdr for interaction. A new terminal appears in the session list after the agent reports its ID. Until then, check Herdr before starting another.
 
 Rename and group change private manager metadata. Groups sort within each page. Stop requires confirmation and a matching managed terminal, process and boot. It can lose unsaved work. Resume a closed session or retry a pending or uncertain session only after checking Herdr for existing work. Both require a matching saved and live transcript. Retry never sends the previous task. Recovery journal v2 reads v1 records. Older builds cannot read v2 journals or the new diagnostic settings. Preserve the prior settings and journals before upgrading. A downgrade requires restoring those matching copies with the manager stopped. Review any sessions started since the upgrade manually.
 
@@ -19,6 +19,8 @@ Rename and group change private manager metadata. Groups sort within each page. 
 [Skillshare](docs/skillshare.md) is optional and starts disabled. Install the shared CLI from **Settings → AI Agent Manager → Settings → Skillshare**, then approve a mounted source separately for each initialized agent. Use **Review every change** to require approval before applying new content. Local edits always require a decision.
 
 ## Providers and authentication in 0.6.0
+
+Status reports local `authentication_evidence` separately from the existing `authentication` field. Missing, invalid, expired without refresh, unknown and unsupported credentials block session admission. A saved credential or a possible refresh permits an attempt. Only the CLI can verify the account. Status never contacts the provider.
 
 Use a root terminal after initialization. Run `ai-cli-manager auth --tool codex` for device sign-in. Substitute `claude`, `opencode` or `pi --provider NAME` for the corresponding native login. Add `--logout` to sign out. Complete the vendor prompts, then check the returned save job in Overview. Authentication terminals are excluded from managed recovery.
 

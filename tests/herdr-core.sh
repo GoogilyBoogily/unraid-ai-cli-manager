@@ -180,10 +180,42 @@ for attempt in {1..100}; do
 done
 grep -Fx '["--model", "lab", "--effort", "high"]' /tmp/launches
 stop_owned new-123
+stop_owned abc-123
+# The restricted profile explicitly overrides auto without editing user settings.
+settings="$r/root/.claude/settings.local.json"
+echo '{"permissions":{"defaultMode":"auto"}}' >/tmp/auto.json
+cp /tmp/auto.json "$settings"
+if session '{"action":"create","tool":"claude","cwd":"/moved","confirm":true}'; then exit 1; fi
+if session '{"action":"resume","tool":"claude","id":"abc-123","confirm":true}'; then exit 1; fi
+session '{"action":"create","tool":"claude","cwd":"/moved","restricted":true,"confirm":true}'
+for attempt in {1..100}; do
+ if jq -e '.records["plan-123"].intent=="active"' "$journal" >/dev/null; then break; fi
+ sleep .1
+done
+grep -Fx '["--permission-mode", "plan"]' /tmp/launches
+jq -e '.records["plan-123"].preferences.restricted' "$journal"
+stop_owned plan-123
+session '{"action":"resume","tool":"claude","id":"abc-123","restricted":true,"confirm":true}'
+await_active
+jq -e '.records["abc-123"].preferences.restricted' "$journal"
+/manager sessions --tool claude --json | jq -e '.sessions[] | select(.session_id=="abc-123") | .resume=="claude --resume abc-123 --permission-mode plan"'
+grep -Fx '["--resume", "abc-123", "--permission-mode", "plan"]' /tmp/launches
+cmp /tmp/auto.json "$settings"
 test "$(grep -c 'Agent session recovery' /tmp/notifications)" -eq 1
 grep -q '1 resumed' /tmp/notifications
 ! grep -Eq 'abc-123|project space|/moved|DO_NOT_STORE' /tmp/notifications
 jq -e '.resumed>=1' "$r/run/ai-cli-manager/session-summary.json"
+# After opt-in, Core must restore the same restricted argv without supplying input.
+echo '{"tool":"claude","allow_root_recovery":true}' | /manager __internal settings
+/manager __internal shutdown --budget-milliseconds 8000
+jq -e '.records["abc-123"] | .intent=="pending" and .preferences.restricted' "$journal"
+mv "$r/run/ai-cli-manager/stopping" "$r/stopped-plan"
+/manager __internal herdr-worker start
+/manager __internal watchdog
+await_active
+test "$(grep -Fxc '["--resume", "abc-123", "--permission-mode", "plan"]' /tmp/launches)" -eq 2
+test "$(wc -l </tmp/launches)" -eq 8
+cmp /tmp/auto.json "$settings"
 /manager recovery dismiss --tool claude --session-id abc-123 --confirm
 /manager __internal shutdown --budget-milliseconds 8000
 jq -e '.records["abc-123"].intent=="dismissed"' "$journal"

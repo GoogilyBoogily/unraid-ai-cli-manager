@@ -1,5 +1,13 @@
 # Managed Herdr Core
 
+## Restricted launches
+
+Under **Sessions**, Start, Resume and Retry default to Claude `--permission-mode plan` or Codex `--sandbox read-only --ask-for-approval on-request`. The dashboard sends `restricted: true` for these choices. Omission keeps the prior manual API behavior. A restricted session retains its mode on later launches, even if you clear the checkbox. Each agent still needs separate permission for automatic recovery.
+
+These options override Claude’s home `auto` default and Codex’s home `danger-full-access` selection for the launched process only. Project, managed and broad shell permission checks still apply. Only use trusted projects and extensions. A plan prompt does not provide OS isolation. If sandbox setup fails on Unraid, investigate before running tools. The manager never retries with broader access.
+
+**Downgrade compatibility.** Preserve matching pre-upgrade recovery journals. Earlier versions reject journals containing the new restricted preference. Before downgrading, close managed terminals and disable Core. Keep the newer journals separate and restore the matching copies while the manager is stopped. Review newer conversations manually before restarting. Removing the field would lose permission information.
+
 ## Recovery permissions
 
 Starting with 0.9.1, installing Core and permitting automatic recovery are separate decisions. Under **Agents**, check **Allow Herdr to automatically resume interrupted sessions as root** for each agent you trust. Review pending sessions first. Enabling recovery can launch them immediately. Turning it off leaves running sessions alone and keeps tracking interruptions.
@@ -42,7 +50,9 @@ A second isolated probe ran a disposable sleep process with `hc run --bg --name 
 
 Tracking runs for initialized, enabled agents. The manager checks the managed executable, terminal, arguments and hook owner. Older session indexes remain evidence only. Each agent stores an atomic, compacted journal in `session-recovery.json` beside its generations. A pending RAM copy survives temporary mount loss within a boot. The sessions response flags it with `recovery_dirty`. A power failure before publication can lose that change. The agent’s normal save still owns conversation contents.
 
-The monitor checks candidates every two seconds. It waits for a verified local Core, restored agents, launch readiness, matching live and committed transcript evidence and the original directory. Missing directories back off to five minutes. Changed project identity, missing transcripts, unsupported policy, ambiguous exits and stale claims require review. Check for elevated user, managed and project settings before attempting a manual resume. Automatic recovery refuses known bypass modes, unrestricted shell grants and Codex full host access. It never adds an elevation flag. Sign-in file presence cannot establish a valid account.
+The Codex app server can handle multiple clients. Its PID can't identify a conversation. For daemon hooks, Sessions reports `running` only when one interactive standalone client requests that exact session ID in the same directory. A fresh session without a matching client stays `unconfirmed`. If you run `codex resume <id>` and Codex sends no hook, `resuming` means the client requested that conversation. It doesn't confirm Codex loaded it or reached an idle prompt. Neither the request nor the shared daemon can authorize Stop or confirm automatic recovery.
+
+The monitor checks candidates every two seconds. It waits for a verified local Core, restored agents, launch readiness, matching live and committed transcript evidence and the original directory. Missing directories back off to five minutes. Changed project identity, missing transcripts, unsupported policy, ambiguous exits and stale claims require review. Check for elevated user, managed and project settings before attempting a manual resume. Automatic recovery rejects known bypass modes, unrestricted shell grants and unoverridden Codex full host access. It never adds an elevation flag. Sign-in file presence cannot establish a valid account.
 
 The manager records a claim before sending an argument array through Core. It uses the exact session ID, supported model and effort options, and no prompt. It preserves safe terminal names, records existing titles where available and labels new terminals by project. It allows two outstanding launches and spaces launches by at least three seconds. A matching SessionStart from the claimed process in the target directory and a Core idle report must arrive within 90 seconds. Otherwise review the session. A confirmed fatal signal on a managed terminal permits retries after 10, 30 and 90 seconds. Fifteen healthy minutes reset the retry count. Unexplained disappearance does not trigger a fresh launch.
 

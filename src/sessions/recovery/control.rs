@@ -5,6 +5,8 @@ use super::*;
 enum Request {
     Create {
         tool: Tool,
+        #[serde(default)]
+        restricted: bool,
         cwd: String,
         model: Option<String>,
         effort: Option<String>,
@@ -18,11 +20,15 @@ enum Request {
     },
     Resume {
         tool: Tool,
+        #[serde(default)]
+        restricted: bool,
         id: String,
         confirm: bool,
     },
     Retry {
         tool: Tool,
+        #[serde(default)]
+        restricted: bool,
         id: String,
         confirm: bool,
     },
@@ -65,11 +71,21 @@ pub(crate) fn request(env: &Environment) -> Result<Value> {
     match serde_json::from_slice::<Request>(&input)? {
         Request::Create {
             tool,
+            restricted,
             cwd,
             model,
             effort,
             confirm: true,
-        } => create(env, tool, cwd, Preferences { model, effort }),
+        } => create(
+            env,
+            tool,
+            cwd,
+            Preferences {
+                model,
+                effort,
+                restricted,
+            },
+        ),
         Request::Organize {
             tool,
             id,
@@ -100,14 +116,16 @@ pub(crate) fn request(env: &Environment) -> Result<Value> {
         } => stop(env, tool, &id, &instance),
         Request::Resume {
             tool,
+            restricted,
             id,
             confirm: true,
-        } => resume(env, tool, &id, false),
+        } => resume(env, tool, &id, false, restricted),
         Request::Retry {
             tool,
+            restricted,
             id,
             confirm: true,
-        } => resume(env, tool, &id, true),
+        } => resume(env, tool, &id, true, restricted),
         Request::Remap {
             tool,
             id,
@@ -145,6 +163,8 @@ fn deadline() -> Instant {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Launch {
+    #[serde(default)]
+    restricted: bool,
     owner: ProcessIdentity,
     boot: String,
     cwd: String,
@@ -170,6 +190,8 @@ pub(super) fn bind(env: &Environment, tool: Tool, entry: &mut Entry) -> Result<(
         && Some(&launch.owner) == entry.owner.as_ref()
         && entry.cwd == launch.cwd
     {
+        // A CLI may rewrite its process title before sending SessionStart.
+        entry.preferences.restricted |= launch.restricted;
         entry.terminal = Some(launch.terminal);
         entry.address = Some(launch.address);
         fs::remove_file(receipt(env, tool)).context("cannot retire session receipt")?;
@@ -191,7 +213,7 @@ fn create(env: &Environment, tool: Tool, cwd: String, prefs: Preferences) -> Res
     let reg = Registry::until(env, tool, Instant::now())?;
     if reg.storage.is_none()
         || pending(env, tool)?.is_some()
-        || !evidence::permitted(env, tool, &cwd)?
+        || !evidence::permitted(env, tool, &cwd, prefs.restricted)?
     {
         return Err(NOT_READY);
     }
@@ -207,6 +229,7 @@ fn create(env: &Environment, tool: Tool, cwd: String, prefs: Preferences) -> Res
     environment::write_json(
         &receipt(env, tool),
         &Launch {
+            restricted: prefs.restricted,
             owner,
             boot: boot()?,
             cwd,
@@ -217,13 +240,19 @@ fn create(env: &Environment, tool: Tool, cwd: String, prefs: Preferences) -> Res
     Ok(json!({"started":true,"terminal":name}))
 }
 
-fn resume(env: &Environment, tool: Tool, id: &str, retry: bool) -> Result<Value> {
+fn resume(env: &Environment, tool: Tool, id: &str, retry: bool, restricted: bool) -> Result<Value> {
     let _service = herdr::service_lock(env)?;
     let _tool = jobs::lock_file(&env.path(tool.lock()))?;
     let server = ready(env, tool)?;
     let rows = reconcile::terminals(env, &server, deadline())?;
     let mut reg = Registry::until(env, tool, Instant::now())?;
-    let entry = reg.data.records.get(id).ok_or(INVALID_RECORD)?;
+    let entry = reg.data.records.get_mut(id).ok_or(INVALID_RECORD)?;
+    // A failed preflight leaves this change in memory only. A successful claim
+    // journals the profile before launch and subsequent retries cannot drop it.
+    entry.preferences.restricted |= restricted;
+    if !entry.preferences.valid(tool) {
+        return Err(INVALID_RECORD);
+    }
     if !(if retry {
         matches!(entry.intent, Intent::Review | Intent::Pending)
     } else {
