@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.0 — Development
+
+- Select an optional machine folder for shared Claude Code and Codex skills and instructions.
+- Show intentionally stopped sessions as closed when the recovery record matches the interrupted process.
+
 ## 0.9.6 — Development
 
 - Launch managed Codex sessions with `--no-daemon` and confirm idle resumes using the conversation writer lock and open transcript when the hook is delayed.

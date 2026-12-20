@@ -1,6 +1,6 @@
 # Skillshare on Unraid
 
-Skillshare starts disabled. Each server reads its own mounted source. Use a separate, private copy of the skills you want on that host. Anyone who can edit this copy can influence an agent running as root. Keep credentials and private desktop settings out of it.
+Skillshare starts disabled. Each server reads its own mounted source. Each host can mount a private mirror of the same source. Anyone who can edit this copy can influence an agent running as root. Keep credentials and private desktop settings out of it.
 
 ## Prepare the source
 
@@ -32,10 +32,31 @@ The plugin reads a mounted mirror. Maintain that mirror separately if you use Gi
 
 Instructions use whole-file ownership. Existing files require a decision even when their contents match. Omit the instructions file to leave existing instructions alone on initial setup. No hooks, extensions, MCP servers or project settings are imported.
 
+## Machine overrides for Claude Code and Codex
+
+Leave **Machine folder** blank to use only the shared files. To customize one server, enter a single directory name like `baddong` on that server. The manager reads `machines/baddong/` inside the trusted source. It never guesses from the hostname.
+
+```text
+team-skills/
+  source-id
+  skills/example/SKILL.md
+  skills/common/SKILL.md
+  extras/claude/instructions.md
+  machines/baddong/
+    skills/example/SKILL.md
+    extras/codex/instructions.md
+```
+
+Both agents on this server receive the machine's version of `example` and the shared `common` skill. A matching skill replaces the entire shared folder, including references and helpers. Each agent's machine instructions replace its shared instructions as a whole file. Claude uses the shared instructions in this example.
+
+The selected directory must exist. If it's unavailable, sync stops and keeps the applied files. Removing an override inside an existing directory exposes the shared version again. Use **Review every change** to inspect replacements before they apply. Changes that remove managed files always require review. The same file and directory limits apply across both folders.
+
+This option uses the mounted mirror only. Desktop rendering and sync stay separate. Before downgrading to a version without machine support, disable sync for agents with a machine folder and verify the settings no longer contain that selection. Older versions reject the new field.
+
 ## Enable and review
 
 1. Initialize the target agent. Choose **Install shared CLI** under **Settings → AI Agent Manager → Skillshare**. The confirmation names the agent whose storage and RAM reserves apply. This installs the shared [0.38.6 Linux x86-64 release](https://github.com/runkids/skillshare/releases/tag/v0.38.6). Both archive and executable must match the SHA-256 digests pinned in the plugin. A later plugin can change the approved version. Use the same button to install its pin.
-2. Open **Connect source** and enter the mounted path and identity. **Reuse a saved source** copies only those two fields from another agent. Each agent keeps its own review and sync settings. Choose **Review every change** for strict approval or **Manual sync only** to skip automatic checks. **Trust and enable** records the source and requests the first sync.
+2. Open **Connect source** and enter the mounted path and identity. **Reuse a saved source** copies the path and identity, plus the machine folder for supported agents. Each agent keeps its own review and sync settings. Choose **Review every change** for strict approval or **Manual sync only** to skip automatic checks. **Trust and enable** records the source and requests the first sync.
 3. The monitor checks after agent restore and hourly by default. **Sync now** requests an immediate check. Inspect the listed files in your source before approving. Review IDs bind the CLI version, agent, source settings, proposed content, live files and ownership record. Changed inputs require a new review. Removing managed files requires approval.
 4. Start a new agent session to pick up changes. No running session is restarted.
 

@@ -16,7 +16,7 @@ Rename and group change private manager metadata. Groups sort within each page. 
 
 ## Skillshare
 
-[Skillshare](docs/skillshare.md) is optional and starts disabled. Install the shared CLI from **Settings → AI Agent Manager → Skillshare**, then approve a mounted source separately for each initialized agent. Use **Review every change** to require approval before applying new content. Local edits always require a decision.
+[Skillshare](docs/skillshare.md) is optional and starts disabled. Install the shared CLI from **Settings → AI Agent Manager → Skillshare**, then approve a mounted source separately for each initialized agent. Claude Code and Codex can use an optional machine folder for server-specific skills and instructions. Use **Review every change** to require approval before applying new content. Local edits always require a decision.
 
 ## Providers and authentication in 0.6.0
 

@@ -191,6 +191,12 @@ On 2026-12-20, BadDong ran 0.9.5 with Herdr Core 0.1.23 and automatic recovery o
 
 **Codex 0.177.4 remains blocked.** The shared daemon reported the conversation without a confirmed terminal owner. The manager refused Resume with `recovery_review`. A separate native Herdr test with `--no-daemon` identified a client owner after the first turn. Native exact-ID resume with that flag displayed the original marker at an idle prompt. The index still showed the previous ended record and the manager had no recovery instance. The saved transcript contained one turn. This flag alone does not establish a successful manager recovery. Two additional native resumes showed the same client holding the exact thread's writer lock and rollout file while idle. Neither added a turn.
 
-**0.9.6 validation pending.** Use a new disposable restricted Codex session from Sessions. After one marker turn, save, stop and resume through the manager. Verify the original marker, one turn, the same ID and directory, one idle terminal and an active manager instance before sending input. Stop that instance and verify it stays closed. Leave automatic recovery off during this check.
-
 All test terminals exited. No array events, reboot, automatic recovery or daemon restart ran. This trial exercised the backend directly. Browser interaction and recovery from cold storage still need separate validation.
+
+## BadDong 0.9.6 managed Codex resume
+
+BadDong upgraded through Plugin Manager to 0.9.6 (`2c3d170`). The registered manifest and installed binary matched the build. Both enabled agents passed preflight. OpenCode and Pi were disabled and had no installed packages.
+
+One restricted Codex 0.177.4 session completed one marker turn with no tool calls. The saved transcript matched RAM. After Stop and Resume, one idle terminal showed the same marker in the original directory. The manager recognized the exact ID and active instance without new input. A second Stop left no live terminal. Both stops recorded closed intent while Sessions reported interrupted. The desktop fix checks the stopped instance before displaying closed.
+
+Automatic recovery stayed off. No reboot or array event ran.

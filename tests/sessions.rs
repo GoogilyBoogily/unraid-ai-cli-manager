@@ -257,3 +257,27 @@ fn recovery_permission_is_opt_in_and_independent_of_core() {
         }
     }
 }
+
+#[test]
+fn stop_only_closes_the_matching_interrupted_instance() {
+    let f = setup();
+    hook(&f, "SessionStart", "managed", "/project");
+    let mut index: Value =
+        serde_json::from_slice(&fs::read(f.root().join(INDEX)).unwrap()).unwrap();
+    let owner = json!({"identifier":99999999,"start_ticks":10});
+    let session = &mut index["sessions"][0];
+    session["owner"] = owner.clone();
+    let journal = json!({"version":2,"tool":"claude","records":{"managed":{
+        "cwd":"/project","original":"/project","inode":1,"mount":"/","boot":session["boot"],
+        "owner":owner,"intent":"closed","since":session["last_activity"],"attempts":0,
+        "delay":0,"next":0,"preferences":{},"terminal":"test","address":"t1","acknowledged":true
+    }}});
+    let path = "run/ai-cli-manager/claude-recovery/session-recovery.json";
+    f.write(path, &journal.to_string());
+    fs::set_permissions(f.root().join(path), fs::Permissions::from_mode(0o600)).unwrap();
+    f.write(INDEX, &index.to_string());
+    assert_eq!(sessions(&f)["sessions"][0]["state"], "closed");
+    index["sessions"][0]["owner"]["start_ticks"] = json!(11);
+    f.write(INDEX, &index.to_string());
+    assert_eq!(sessions(&f)["sessions"][0]["state"], "interrupted");
+}

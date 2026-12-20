@@ -1,5 +1,7 @@
 Desktop preview for server review. Don't publish this draft as a supported beta yet.
 
+0.10.0 adds optional [machine overrides](docs/skillshare.md#machine-overrides-for-claude-code-and-codex) for Claude Code and Codex. Disable sync for agents using machine folders before downgrading. Sessions now distinguishes managed stops from interruptions.
+
 0.9.6 runs managed Codex sessions with `--no-daemon`. An idle resume can now be confirmed before the next turn. Verify [Codex recovery](docs/herdr-integration.md) on Unraid before enabling automatic recovery.
 
 0.9.5 opens Sessions directly to recent history. Skillshare has its own tab with one shared installer and separate source and review settings for each agent. Existing sync policies stay in place.

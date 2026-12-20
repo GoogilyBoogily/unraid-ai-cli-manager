@@ -376,7 +376,7 @@ impl Settings {
             let selected = self.tool(tool);
             crate::storage::check_overlap(self.storage_path(tool), crate::skillshare::STORE)?;
             if let Some(source) = &selected.skillshare {
-                source.validate(self)?;
+                source.validate(self, tool)?;
             }
             if selected.ram_reserve_percent > 100 {
                 return Err(ManagerError::Rejected(

@@ -310,7 +310,8 @@ fn stop(env: &Environment, tool: Tool, id: &str, token: &str) -> Result<Value> {
     };
     verify()?;
     e.intent = Intent::Closed;
-    e.since = timestamp()?;
+    let stopped_at = timestamp()?;
+    e.since = stopped_at;
     reg.save()?;
     let result = verify().and_then(|_| {
         herdr::call(
@@ -325,6 +326,25 @@ fn stop(env: &Environment, tool: Tool, id: &str, token: &str) -> Result<Value> {
         reg.data.records.get_mut(id).ok_or(INVALID_RECORD)?.intent = Intent::Review;
         reg.save()?;
         return Err(NOT_OWNED);
+    }
+    // Core confirmed exit. Keep the closure after journal retention expires,
+    // even if the client never delivered SessionEnd.
+    let _index_lock = lock(env, tool)?;
+    let days = env.settings()?.closed_session_days;
+    let mut index = read(env, tool, days, stopped_at)?;
+    if let Some(position) = index.sessions.iter().position(|session| {
+        session.session_id == id
+            && session.boot == original.boot
+            && session.owner == original.owner
+            && session.last_activity <= stopped_at
+    }) {
+        let mut closed = index.sessions.remove(position);
+        if days > 0 {
+            closed.state = State::Closed;
+            closed.last_activity = stopped_at;
+            index.sessions.insert(0, closed);
+        }
+        write_index(env, tool, &index)?;
     }
     Ok(json!({"stopped":true}))
 }

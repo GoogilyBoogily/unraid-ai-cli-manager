@@ -424,9 +424,11 @@ pub(crate) fn list(environment: &Environment, tool: Tool, offset: u32) -> Result
                 "resuming"
             }
             Some(Resume::Ambiguous) => "unconfirmed",
+            // Managed Stop can finish before a SessionEnd hook runs.
+            _ if matches!(state, "interrupted" | "ended") && recovery.stopped(session) => "closed",
             _ => state,
         };
-        let record = &recovery["sessions"][&session.session_id];
+        let record = recovery.record(&session.session_id, &boot);
         let command = tool.adapter().hooks.as_ref().and_then(|hooks| {
             let prefix = hooks.resume?;
             let mut command = format!("{prefix} {}", session.session_id);
@@ -440,6 +442,6 @@ pub(crate) fn list(environment: &Environment, tool: Tool, offset: u32) -> Result
             "resume":command}));
     }
     Ok(
-        json!({"schema_version":1,"recovery_dirty":recovery["dirty"],"tool":tool,"sessions":rows,"total":index.sessions.len(),"offset":offset}),
+        json!({"schema_version":1,"recovery_dirty":recovery.dirty,"tool":tool,"sessions":rows,"total":index.sessions.len(),"offset":offset}),
     )
 }

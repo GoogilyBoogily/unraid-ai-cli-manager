@@ -378,24 +378,46 @@ pub(crate) fn decide(
     registry.save()?;
     Ok(json!({"saved":true}))
 }
-pub(super) fn summary(env: &Environment, tool: Tool) -> Result<Value> {
-    let base = path(env, tool);
-    let data = read_journal(&base.join(FILE_NAME), tool)?;
-    let mut states = json!({});
-    if let Some(j) = data {
-        for (id, e) in j.records {
-            let instance = if e.intent == Intent::Active
-                && e.boot == boot()?
-                && e.owner
-                    .as_ref()
-                    .is_some_and(|p| process::alive(p).unwrap_or(false))
-            {
-                control::instance(&e)
-            } else {
-                None
-            };
-            states[id] = json!({"instance":instance,"alias":e.alias,"group":e.group,"preferences":e.preferences,"attempts":e.attempts,"intent":e.intent,"project":e.cwd,"name":e.terminal,"title":e.title,"next":e.next})
-        }
+pub(super) struct Summary {
+    records: Records,
+    pub(super) dirty: bool,
+}
+
+impl Summary {
+    pub(super) fn stopped(&self, session: &Session) -> bool {
+        self.records.get(&session.session_id).is_some_and(|entry| {
+            entry.intent == Intent::Closed
+                && entry.boot == session.boot
+                && entry.owner.is_some()
+                && entry.owner == session.owner
+                && entry.since >= session.last_activity
+        })
     }
-    Ok(json!({"dirty":base.join("dirty.json").exists(),"sessions":states}))
+
+    pub(super) fn record(&self, id: &str, boot: &str) -> Value {
+        let Some(e) = self.records.get(id) else {
+            return Value::Null;
+        };
+        let instance = if e.intent == Intent::Active
+            && e.boot == boot
+            && e.owner
+                .as_ref()
+                .is_some_and(|p| process::alive(p).unwrap_or(false))
+        {
+            control::instance(e)
+        } else {
+            None
+        };
+        json!({"instance":instance,"alias":e.alias,"group":e.group,"preferences":e.preferences,"attempts":e.attempts,"intent":e.intent,"project":e.cwd,"name":e.terminal,"title":e.title,"next":e.next})
+    }
+}
+
+pub(super) fn summary(env: &Environment, tool: Tool) -> Result<Summary> {
+    let base = path(env, tool);
+    Ok(Summary {
+        records: read_journal(&base.join(FILE_NAME), tool)?
+            .map(|j| j.records)
+            .unwrap_or_default(),
+        dirty: base.join("dirty.json").exists(),
+    })
 }

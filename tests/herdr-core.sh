@@ -279,6 +279,8 @@ codex_stop(){
   instance=$(/manager sessions --tool codex --json | jq -er '.sessions[0] | select(.state=="running") | .recovery.instance')
   session "$(jq -nc --arg instance "$instance" '{action:"stop",tool:"codex",id:"thread-123",instance:$instance,confirm:true}')"
   jq -e '.records["thread-123"].intent=="closed"' "$cj"
+  jq -e '.sessions[0] | .session_id=="thread-123" and .state=="closed"' "$c/.ai-cli-manager-sessions.json"
+  /manager sessions --tool codex --json | jq -e '.sessions[0] | .state=="closed" and .recovery.intent=="closed" and .recovery.instance==null'
 }
 session '{"action":"create","tool":"codex","cwd":"/moved","restricted":true,"confirm":true}'
 codex_active

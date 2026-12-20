@@ -493,6 +493,9 @@
   });
   const installSkills = root.querySelector('[data-install-skills]');
   let skillTools = {};
+  function sourceKey({path, identity, machine, strict, manual}) {
+    return JSON.stringify([path, identity, machine || '', strict, manual]);
+  }
   function renderSkillshare(tools) {
     skillTools = tools;
     const panels = [...root.querySelectorAll('[data-skillshare]')];
@@ -532,13 +535,15 @@
         reuse.replaceChildren(new Option('Choose an agent…', ''), ...choices.map(other =>
           new Option(other.querySelector('legend').textContent, other.dataset.skillshare)));
       }
-      if (config && panel.dataset.submitted === JSON.stringify([config.path, config.identity, config.strict, config.manual])) {
+      if (config && panel.dataset.submitted === sourceKey(config)) {
         delete panel.dataset.edited;
         delete panel.dataset.submitted;
       }
       if (!panel.dataset.edited) {
         panel.querySelector('[data-source]').value = config?.path || '';
         panel.querySelector('[data-identity]').value = config?.identity || '';
+        const machine = panel.querySelector('[data-machine]');
+        if (machine) machine.value = config?.machine || '';
         panel.querySelector('[data-strict]').checked = Boolean(config?.strict);
         panel.querySelector('[data-manual]').checked = Boolean(config?.manual);
       }
@@ -553,6 +558,7 @@
         review || sync.paused ? 'warn' : config && ready ? 'good' : 'neutral');
       panel.querySelector('[data-sync-state]').textContent = [
         config ? config.path + ' · ' + config.identity : '',
+        config?.machine ? 'Machine folder · machines/' + config.machine : '',
         config?.strict ? 'Review every change' : '',
         !agent?.settings ? 'Check Overview.' : !ready ? 'Set up and enable this agent first.' : '',
         sync.error || (sync.checked ? (sync.action === 'install' ? 'Installer ran ' : 'Last check ') + date(sync.checked) : ''),
@@ -605,6 +611,8 @@
       if (!source) return;
       panel.querySelector('[data-source]').value = source.path;
       panel.querySelector('[data-identity]').value = source.identity;
+      const machine = panel.querySelector('[data-machine]');
+      if (machine) machine.value = source.machine || '';
       markEdited();
     });
     panel.querySelector('[data-reset-source]').addEventListener('click', () => {
@@ -625,13 +633,16 @@
         rollback: 'Restore the previous managed files and require review of future changes?'
       };
       if (action === 'trust') {
-        if (!panel.querySelector('[data-source]').reportValidity() ||
+        const machine = panel.querySelector('[data-machine]');
+        if ((machine && !machine.reportValidity()) || !panel.querySelector('[data-source]').reportValidity() ||
             !panel.querySelector('[data-identity]').reportValidity()) return;
         payload.source = {path: panel.querySelector('[data-source]').value.trim(),
           identity: panel.querySelector('[data-identity]').value.trim(),
           strict: panel.querySelector('[data-strict]').checked,
           manual: panel.querySelector('[data-manual]').checked};
-        prompts.trust = 'Trust ' + payload.source.identity + ' at ' + payload.source.path + ' for ' + payload.tool +
+        if (machine?.value) payload.source.machine = machine.value;
+        prompts.trust = 'Trust ' + payload.source.identity + ' at ' + payload.source.path +
+          (payload.source.machine ? ' with machines/' + payload.source.machine : '') + ' for ' + payload.tool +
           (payload.source.strict ? ' with review before changes?' : ' and apply trusted changes immediately?');
       }
       if (['approve','adopt','reapply','relinquish'].includes(action)) payload.revision = panel.dataset.revision;
@@ -641,8 +652,7 @@
       try {
         await request({action: 'skillshare', payload});
         if (action === 'trust') {
-          const {path, identity, strict, manual} = payload.source;
-          panel.dataset.submitted = JSON.stringify([path, identity, strict, manual]);
+          panel.dataset.submitted = sourceKey(payload.source);
         }
         if (action === 'disable') {
           delete panel.dataset.edited;

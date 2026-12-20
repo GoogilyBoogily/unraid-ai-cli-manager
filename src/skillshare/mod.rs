@@ -40,14 +40,20 @@ type Files = BTreeMap<String, String>;
 pub(crate) struct Trust {
     path: String,
     identity: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    machine: Option<String>,
     strict: bool,
     #[serde(default)]
     manual: bool,
 }
 impl Trust {
-    pub(crate) fn validate(&self, settings: &crate::domain::Settings) -> Result<()> {
+    pub(crate) fn validate(&self, settings: &crate::domain::Settings, tool: Tool) -> Result<()> {
         storage::validate_path(&self.path)?;
-        if !files::valid_name(&self.identity) {
+        if !files::valid_name(&self.identity)
+            || self.machine.as_ref().is_some_and(|name| {
+                !matches!(tool, Tool::Claude | Tool::Codex) || !files::valid_name(name)
+            })
+        {
             return Err(UNTRUSTED);
         }
         for other in [STORE, crate::herdr::STORE, crate::providers::STORE]
@@ -345,7 +351,7 @@ fn execute(env: &Environment, req: &Request, report: &mut Value) -> Result<()> {
         .as_ref()
         .or(selected.skillshare.as_ref())
         .ok_or(UNTRUSTED)?;
-    source.validate(&settings)?;
+    source.validate(&settings, tool)?;
     if req.action == Action::Automatic && source.manual {
         return Err(UNTRUSTED);
     }

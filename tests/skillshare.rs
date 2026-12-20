@@ -250,3 +250,53 @@ fn watchdog_restores_schedule_after_boot_and_respects_manual_mode() {
         f.json(&["__internal", "shutdown", "--budget-milliseconds", "6000"]);
     }
 }
+
+#[test]
+fn machine_overrides_bind_approval_and_preserve_local_edits() {
+    let f = fixture();
+    let machines = format!("{ORIGIN}/machines");
+    let host = format!("{machines}/lab");
+    let path = format!("{host}/extras/claude/instructions.md");
+    let mut req = trust(true);
+    req["source"]["machine"] = json!("../lab");
+    assert_eq!(run(&f, req.clone(), false)["error"], "skillshare_trust");
+    req["source"]["machine"] = json!("lab");
+    assert_eq!(run(&f, req.clone(), false)["error"], "skillshare_trust");
+    f.write(&path, "lab only");
+    for dir in [
+        &machines,
+        &host,
+        &format!("{host}/extras"),
+        &format!("{host}/extras/claude"),
+    ] {
+        fs::set_permissions(f.root().join(dir), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    fs::set_permissions(f.root().join(&path), fs::Permissions::from_mode(0o600)).unwrap();
+    let first = run(&f, req, true);
+    assert_eq!(first["pending"], true);
+    f.write(&path, "edited");
+    assert_eq!(
+        run(&f, review("approve", &first), false)["error"],
+        "skillshare_trust"
+    );
+    let current = run(&f, action("sync"), true);
+    run(&f, review("approve", &current), true);
+    assert_eq!(live(&f), "edited");
+    let saved = f.root().join("offline");
+    fs::rename(f.root().join(&host), &saved).unwrap();
+    assert_eq!(
+        run(&f, action("automatic"), false)["error"],
+        "skillshare_trust"
+    );
+    symlink(&saved, f.root().join(&host)).unwrap();
+    run(&f, action("sync"), false);
+    assert_eq!(live(&f), "edited");
+    fs::remove_file(f.root().join(&host)).unwrap();
+    fs::rename(saved, f.root().join(&host)).unwrap();
+    f.write(LIVE, "local");
+    assert_eq!(
+        run(&f, action("sync"), false)["error"],
+        "skillshare_conflict"
+    );
+    assert_eq!(live(&f), "local");
+}

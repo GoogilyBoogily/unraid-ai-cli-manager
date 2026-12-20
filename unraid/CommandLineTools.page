@@ -109,6 +109,10 @@ Icon="terminal"
 <label hidden>Reuse a saved source <select data-reuse></select></label>
 <label>Source directory <input data-source required maxlength="512" placeholder="/mnt/user/appdata/team-skills"></label>
 <label>Identity from source-id <input data-identity required maxlength="96"></label>
+<?php if (in_array($agent, ['claude','codex'], true)): ?>
+<label>Machine folder (optional) <input data-machine maxlength="96" pattern="[A-Za-z0-9][A-Za-z0-9._\-]*" placeholder="baddong"></label>
+<p>Use <code>machines/NAME/</code> for this server’s skills and instructions. Each matching skill replaces its entire shared folder. Leave blank for shared files only.</p>
+<?php endif; ?>
 <label><input type="checkbox" data-strict> Review every change</label>
 <label><input type="checkbox" data-manual> Manual sync only</label>
 <p>Automatic checks run after restore and hourly. Trust starts the first check immediately. Only trust sources you control. Agents run as root.</p>

@@ -522,6 +522,10 @@ fn dashboard_exposes_session_history_and_one_shared_skillshare_installer() {
         assert!(launch.contains("data-new") && launch.contains("data-create"));
         assert!(history.contains("data-rows"));
         let skills = card("skillshare");
+        assert_eq!(
+            skills.contains("data-machine"),
+            matches!(tool, "claude" | "codex")
+        );
         for control in ["data-reuse", "data-review", "data-sync=\"trust\""] {
             assert!(skills.contains(control));
         }

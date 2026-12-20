@@ -2,7 +2,7 @@
 
 ## Current priorities
 
-1. Verify agent persistence and Herdr recovery before expanding configuration management. BadDong runs the 0.9.5 pilot with automatic recovery off. The [native resume trial](server-validation.md#baddong-093-conversation-pilot) covered manual recovery from RAM. Manager-controlled recovery on Unraid, a cold boot and array cycling remain open. Array events and reboots require separate approval.
+1. BadDong runs 0.9.6 with automatic recovery off. [Manager-controlled Codex resume](server-validation.md#baddong-096-managed-codex-resume) passed from RAM. Automatic recovery, a cold boot and array cycling remain open. Array events and reboots require separate approval.
 2. Keep 0.10.0 focused on shared skills and instructions for Claude Code and Codex. Reuse upstream Skillshare and the existing [mounted source and review workflow](skillshare.md). Support per-machine overrides, preserve local edits and verify offline restore. Keep desktop sync working as it does today.
 3. Defer publishing pipelines, proposal repositories, custom signing, advanced profile composition, cross-machine dashboards and management of MCP servers, hooks and plugins until a concrete use case warrants them.
 

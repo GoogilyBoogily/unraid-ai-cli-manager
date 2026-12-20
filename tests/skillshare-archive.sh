@@ -36,26 +36,68 @@ CURL
 chmod 700 "$r/bin/curl"
 echo lab >"$src/source-id"
 printf -- '---\nname: demo\ndescription: example\n---\nAlpha\n' >"$src/skills/demo/SKILL.md"
+mkdir -p "$src/skills/shared" "$src/machines/lab/skills/demo" "$src/machines/lab/extras/claude"
+sed 's/name: demo/name: shared/' "$src/skills/demo/SKILL.md" >"$src/skills/shared/SKILL.md"
+echo reference >"$src/skills/demo/shared-only.md"
+sed 's/Alpha/Local/' "$src/skills/demo/SKILL.md" >"$src/machines/lab/skills/demo/SKILL.md"
+echo instructions >"$src/machines/lab/extras/claude/instructions.md"
 worker() { /manager __internal skillshare-worker; }
 worker <<<'{"action":"install","confirm":true,"tool":"claude"}'
 mv "$r/bin/curl" "$r/offline"
 worker <<<'{"action":"trust","confirm":true,"tool":"claude","source":{"path":"/mnt/user/appdata/incoming","identity":"lab","strict":false}}'
 cmp "$src/skills/demo/SKILL.md" "$r/root/.claude/skills/demo/SKILL.md"
+worker <<<'{"action":"trust","confirm":true,"tool":"claude","source":{"path":"/mnt/user/appdata/incoming","identity":"lab","machine":"lab","strict":false}}'
+# Replacing a whole skill removes one managed reference and needs approval.
+review="$r/run/ai-cli-manager/skillshare/claude/status.json"
+jq -e '.pending and (.changes|index("skills/demo/shared-only.md")!=null)' "$review"
+test -f "$r/root/.claude/skills/demo/shared-only.md"
+jq -c '{action:"approve",confirm:true,tool:"claude",revision}' "$review" | worker
+test ! -e "$r/root/.claude/skills/demo/shared-only.md"
+cmp "$src/machines/lab/skills/demo/SKILL.md" "$r/root/.claude/skills/demo/SKILL.md"
+# A second agent uses the same skills with separate instructions and review policy.
+c="$r/root/.codex"
+release="$c/packages/standalone/releases/1.0.0-x86_64-unknown-linux-musl"
+mkdir -p "$release"/{bin,codex-path,codex-resources} "$src"/{extras/codex,machines/lab/extras/codex}
+for name in bin/codex bin/codex-code-mode-host bin/codex-exec-server codex-path/rg codex-resources/bwrap; do
+  printf '#!/bin/sh\necho codex-cli 1.0.0\n' >"$release/$name"
+  chmod 700 "$release/$name"
+done
+echo '{"layoutVersion":1,"version":"1.0.0","entrypoint":"bin/codex","execServer":"bin/codex-exec-server"}' >"$release/codex-package.json"
+ln -s "$release" "$c/packages/standalone/current"
+ln -s "$c/packages/standalone/current/bin/codex" "$r/root/.local/bin/codex"
+touch "$r/root/.codex-persist-restored" "$c/config.toml"
+echo '{"OPENAI_API_KEY":"synthetic"}' >"$c/auth.json"
+echo shared >"$src/extras/codex/instructions.md"
+echo codex-only >"$src/machines/lab/extras/codex/instructions.md"
+settings="$r/boot/config/plugins/ai-cli-manager/settings.json"
+jq '.codex.enabled=true | .codex.initialized=true' "$settings" >"$settings.new"
+mv "$settings.new" "$settings"
+worker <<<'{"action":"trust","confirm":true,"tool":"codex","source":{"path":"/mnt/user/appdata/incoming","identity":"lab","machine":"lab","strict":true}}'
+test ! -e "$c/AGENTS.md"
+jq -ce 'select(.pending)|{action:"approve",confirm:true,tool:"codex",revision}' "$r/run/ai-cli-manager/skillshare/codex/status.json" | worker
+cmp "$src/machines/lab/extras/codex/instructions.md" "$c/AGENTS.md"
 mv "$r/root" "$r/old-home"
 mkdir "$r/root"
 mv "$src" "$r/unavailable"
-job=$(/manager restore --tool claude | jq -er '.jobs[0].receipt.job_identifier')
-for i in {1..100}; do
-  result=$(/manager __internal job --identifier "$job")
-  if jq -e '.state=="succeeded"' <<<"$result" >/dev/null; then break; fi
-  sleep .1
+for tool in claude codex; do
+  job=$(/manager restore --tool "$tool" | jq -er '.jobs[0].receipt.job_identifier')
+  for i in {1..100}; do
+    result=$(/manager __internal job --identifier "$job")
+    if jq -e '.state=="succeeded"' <<<"$result" >/dev/null; then break; fi
+    sleep .1
+  done
+  jq -e '.state=="succeeded"' <<<"$result"
 done
-jq -e '.state=="succeeded"' <<<"$result"
-cmp "$r/unavailable/skills/demo/SKILL.md" "$r/root/.claude/skills/demo/SKILL.md"
+cmp "$r/unavailable/machines/lab/extras/codex/instructions.md" "$c/AGENTS.md"
+cmp "$r/unavailable/machines/lab/skills/demo/SKILL.md" "$c/skills/demo/SKILL.md"
+cmp "$r/unavailable/skills/shared/SKILL.md" "$c/skills/shared/SKILL.md"
+cmp "$r/unavailable/skills/shared/SKILL.md" "$r/root/.claude/skills/shared/SKILL.md"
+cmp "$r/unavailable/machines/lab/extras/claude/instructions.md" "$r/root/.claude/CLAUDE.md"
+cmp "$r/unavailable/machines/lab/skills/demo/SKILL.md" "$r/root/.claude/skills/demo/SKILL.md"
 mv "$r/unavailable" "$src"
-echo Beta >>"$src/skills/demo/SKILL.md"
+echo Beta >>"$src/machines/lab/skills/demo/SKILL.md"
 worker <<<'{"action":"sync","confirm":true,"tool":"claude"}'
-cmp "$src/skills/demo/SKILL.md" "$r/root/.claude/skills/demo/SKILL.md"
+cmp "$src/machines/lab/skills/demo/SKILL.md" "$r/root/.claude/skills/demo/SKILL.md"
 worker <<<'{"action":"rollback","confirm":true,"tool":"claude"}'
 cmp "$r/old-home/.claude/skills/demo/SKILL.md" "$r/root/.claude/skills/demo/SKILL.md"
 LAB

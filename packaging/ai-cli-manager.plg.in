@@ -6,6 +6,8 @@
  launch="Settings/CommandLineTools" icon="terminal">
 <CHANGES>
 ### @VERSION@
+Select optional machine folders for Claude and Codex in Skillshare. Disable those syncs before downgrading.
+Sessions distinguishes managed stops from interruptions.
 Managed Codex sessions run without the shared daemon. Confirm idle resumes without sending a prompt.
 Show session history on entry. Manage shared skills and per-agent reviews under Skillshare.
 Review state and sign-in separately. Use restricted Claude and Codex launches under Sessions.

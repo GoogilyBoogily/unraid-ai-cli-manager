@@ -146,22 +146,51 @@ pub(super) fn source(env: &Environment, tool: Tool, trust: &Trust) -> Result<Fil
     {
         return Err(UNTRUSTED);
     }
-    let mut files = Files::new();
-    if let Some(skills) = directory(&dir, "skills", false)? {
-        collect(&skills, "skills", &mut files, &mut 512, 0)?;
-    }
-    if matches!(tool, Tool::Claude | Tool::Codex)
-        && let Some(extra) = directory(&dir, &format!("extras/{}", tool.name()), false)?
-        && let Some(text) = read(&storage::anchor(&extra).join("instructions.md"), MAX_FILE)?
-    {
-        trusted(&extra)?;
-        trusted(&directory(&dir, "extras", false)?.ok_or(INVALID)?)?;
-        files.insert("instructions".into(), text);
+    let mut remaining = 512;
+    let mut files = layer(&dir, tool, &mut remaining)?;
+    if let Some(machine) = &trust.machine {
+        // Never silently fall back to shared files if the chosen mirror is missing.
+        let machines = directory(&dir, "machines", false)?.ok_or(UNTRUSTED)?;
+        trusted(&machines)?;
+        let host = directory(&machines, machine, false)?.ok_or(UNTRUSTED)?;
+        let overrides = layer(&host, tool, &mut remaining)?;
+        // A skill is a unit. Don't combine a replacement SKILL.md with
+        // stale helpers or references from the shared version.
+        files.retain(|key, _| {
+            let Some(skill) = key
+                .strip_prefix("skills/")
+                .and_then(|p| p.split('/').next())
+            else {
+                return true;
+            };
+            !overrides.contains_key(&format!("skills/{skill}/SKILL.md"))
+        });
+        files.extend(overrides);
     }
     validate(&files)?;
     if files.is_empty() {
         return Err(INVALID);
     }
+    Ok(files)
+}
+
+fn layer(dir: &File, tool: Tool, remaining: &mut usize) -> Result<Files> {
+    trusted(dir)?;
+    let mut files = Files::new();
+    if let Some(skills) = directory(dir, "skills", false)? {
+        collect(&skills, "skills", &mut files, remaining, 0)?;
+    }
+    if matches!(tool, Tool::Claude | Tool::Codex)
+        && let Some(extras) = directory(dir, "extras", false)?
+        && let Some(extra) = directory(&extras, tool.name(), false)?
+    {
+        trusted(&extras)?;
+        trusted(&extra)?;
+        if let Some(text) = read(&storage::anchor(&extra).join("instructions.md"), MAX_FILE)? {
+            files.insert("instructions".into(), text);
+        }
+    }
+    validate(&files)?;
     Ok(files)
 }
 pub(super) fn stage(
