@@ -8,7 +8,11 @@ The first save needs a working installation. Once a validated package is cached,
 
 Missing storage, a missing restore marker or state directory, insufficient space, invalid configuration, database errors and transfer failures still block publication. The prior committed generation remains selected unless publication itself completed. Only a successful publication updates `last-success.json`.
 
-An installation can succeed while its immediate backup fails. Status then reports installation success separately from persistence failure. Repair storage/capacity and use Backup Now before rebooting. The manager retains previous live packages and restores the old launcher selection when candidate installation or validation fails. It can't roll back a process that's already running.
+**Cleanup incomplete** means the save succeeded. Check storage permissions and the older generation folders. The manager skips folders whose ownership it can't verify, keeps their cached packages and retries cleanup after the next save. Check `cleanup_warning` in the tool's status. Preserve unrecognized files until you've identified their owner.
+
+**Fresh installation failed** — Check the job's `installation` and `persistence` fields separately. If the program installed but saving state or registering cron failed, fix that error and retry Initialize/Adopt. Leave `fresh-install.json` in the tool's appdata folder. It identifies the selected package so a retry can finish setup without treating it as a pre-existing installation. If the live selection changed, inspect it before retrying.
+
+An update can install successfully while its immediate backup fails. Status then reports installation success separately from persistence failure. Repair storage/capacity and use Backup Now before rebooting. The manager retains previous live packages and restores the old launcher selection when candidate installation or validation fails. It can't roll back a process that's already running.
 
 Unknown manually installed versions don't trigger an automatic downgrade. If their package and state validate, backup/restore can continue. Add a target to a manager release only after the actual server gates pass.
 
@@ -43,7 +47,7 @@ Open **Storage usage and location** for the tool. Choose a trusted, private dire
 
 Restore reads only a completed generation. Without a valid boot marker, active processes or unexplained live state require attention. Stop the conflicting session yourself after saving its work, then inspect and preserve the live files. Don't delete RAM state or fabricate a restore marker to bypass the check.
 
-A restore interrupted after its journal was written can retry using the same committed generation. Claude JSON merges with live values winning, and histories deduplicate exact lines. Codex databases restore from validated snapshots. External state targets must be restored separately by their owner.
+An interrupted restore can retry from the same generation when its journal identifies an unfinished copy and the files already in RAM match the staged files. A completed restore retires its journal before publishing the marker. Journals left by 0.10.1 or earlier can't authorize another copy over live state. Claude JSON merges with live values winning, and histories deduplicate exact lines. Codex databases restore from validated snapshots. External state targets must be restored separately by their owner.
 
 If current is damaged, preserve it and the previous generation before making changes. With manager scheduling disabled and all manager jobs drained, an operator can atomically select the validated predecessor recorded by the current manifest. Validate that generation's manifest, package links, required helpers, and database `quick_check` first. This is a supervised recovery step, not an automatic UI action.
 

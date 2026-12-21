@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.2 — Development
+
+- Protect newer live conversations when a restore marker goes missing.
+- Report cleanup problems separately after a save succeeds. Keep pruning older generations whose ownership can be verified.
+- Keep fresh install settings on retry and report installation and state saves separately.
+
 ## 0.10.1 — Development
 
 - Pad plugin versions so Unraid recognizes upgrades when a version component gains a digit.

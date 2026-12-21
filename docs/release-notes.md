@@ -1,6 +1,6 @@
 Desktop preview for server review. Don't publish this draft as a supported beta yet.
 
-Unraid displays 0.10.1 as `0000.0010.0001` so Plugin Manager can order upgrades correctly. The manager and package still report 0.10.1.
+Unraid displays 0.10.2 as `0000.0010.0002`. This release protects unsaved conversations when a restore marker disappears, distinguishes cleanup warnings from save failures and preserves fresh install settings across retries. See the [recovery guide](docs/recovery.md) before retrying an interrupted operation.
 
 0.10.0 adds optional [machine overrides](docs/skillshare.md#machine-overrides-for-claude-code-and-codex) for Claude Code and Codex. Disable sync for agents using machine folders before downgrading. Sessions now distinguishes managed stops from interruptions.
 

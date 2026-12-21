@@ -307,6 +307,7 @@ fn tool_status(
     for (key, source) in [
         ("storage_available_bytes", "available_bytes"),
         ("recovery_warning", "recovery_warning"),
+        ("cleanup_warning", "cleanup_warning"),
         ("persistence_method", "persistence_method"),
         ("last_backup_package_error", "live_package_error"),
         ("last_successful_backup", "last_backup"),

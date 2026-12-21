@@ -880,15 +880,15 @@ fn publish_generation(
     }
     select_generation(&root, "current", identifier)?;
     finish_publication(&root)?;
-    replace_json(
-        &root.join("last-success.json"),
-        &json!({"generation_identifier": identifier, "completed_at": timestamp()?}),
-    )?;
-    prune(&root, &manifest)?;
-    if tools::entry_exists(&root.join("updates.json"))? && recovery_warning(&root)?.is_none() {
-        for id in usage::obsolete_packages(&root, manifest.tool)? {
-            fs::remove_dir_all(root.join("packages").join(id))
-                .context("cannot retire unreferenced package cache")?;
+    let receipt_path = root.join("last-success.json");
+    let mut receipt = json!({"generation_identifier":identifier,"completed_at":timestamp()?});
+    replace_json(&receipt_path, &receipt)?;
+
+    // Publication is durable. Cleanup must never trigger rollback of a committed save.
+    if let Err(error) = prune(&root, &manifest) {
+        receipt["cleanup_warning"] = json!(error.code());
+        if replace_json(&receipt_path, &receipt).is_err() {
+            eprintln!("manager cleanup incomplete; could not record cleanup warning");
         }
     }
     Ok(CommittedGeneration { storage, manifest })
@@ -897,82 +897,111 @@ fn publish_generation(
 fn prune(root: &Path, current: &Manifest) -> Result<()> {
     let updates = Updates::read(root)?;
     let warning = recovery_warning(root)?;
+    let mut result = Ok(());
     for entry in
         fs::read_dir(root.join("generations")).context("cannot inspect retained generations")?
     {
-        let entry = entry.context("cannot read retained generation")?;
-        let name = entry.file_name();
-        let name = name.to_str().ok_or(ManagerError::Rejected(
-            "invalid_generation",
-            "invalid retained generation name",
-        ))?;
-        if !valid_identifier(name)
-            || warning
-                .as_ref()
-                .and_then(|value| value["preserved"].as_array())
-                .is_some_and(|entries| entries.iter().any(|value| value == name))
-            || updates.protects(name)
-            || name == current.generation_identifier
-            || current.predecessor_identifier.as_deref() == Some(name)
-        {
-            continue;
-        }
-        if entry
-            .file_type()
-            .context("cannot inspect retained generation type")?
-            .is_symlink()
-        {
-            return Err(ManagerError::Rejected(
-                "invalid_generation",
-                "retained generation cannot be a symlink",
-            ));
-        }
-        let manifest: Manifest = serde_json::from_slice(
-            &fs::read(entry.path().join("manifest.json"))
-                .context("old generation ownership is unproven")?,
-        )?;
-        if manifest.manager != "ai-cli-manager"
-            || manifest.tool != current.tool
-            || manifest.generation_identifier != name
-        {
-            return Err(ManagerError::Rejected(
-                "invalid_generation",
-                "refusing to prune unowned data",
-            ));
-        }
-        fs::remove_dir_all(entry.path()).context("cannot prune superseded manager generation")?;
+        let cleanup = entry
+            .context("cannot read retained generation")
+            .and_then(|entry| prune_generation(entry, current, &updates, warning.as_ref()));
+        result = result.and(cleanup);
     }
     for entry in fs::read_dir(root.join(".staging")).context("cannot inspect abandoned staging")? {
-        let entry = entry.context("cannot inspect abandoned staging entry")?;
-        if !entry
-            .file_type()
-            .context("cannot inspect staging type")?
-            .is_dir()
-        {
-            continue;
+        result = result.and(
+            entry
+                .context("cannot inspect abandoned staging entry")
+                .and_then(prune_staging),
+        );
+    }
+    // Retain all packages if any generation's references are uncertain.
+    result?;
+    if warning.is_none() && tools::entry_exists(&root.join("updates.json"))? {
+        for id in usage::obsolete_packages(root, current.tool)? {
+            fs::remove_dir_all(root.join("packages").join(id))
+                .context("cannot retire unreferenced package cache")?;
         }
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        if !valid_identifier(name) {
-            continue;
-        }
-        let owner_path = entry.path().join("owner.json");
-        let bytes = match fs::read(owner_path) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(source) => {
-                return Err(ManagerError::Io {
-                    context: "cannot verify abandoned staging ownership",
-                    source,
-                });
-            }
-        };
-        let owner: Value = serde_json::from_slice(&bytes)?;
-        if owner["manager"] == "ai-cli-manager" && owner["generation_identifier"] == name {
-            fs::remove_dir_all(entry.path()).context("cannot remove abandoned manager staging")?;
-        }
+    }
+    Ok(())
+}
+
+fn prune_generation(
+    entry: fs::DirEntry,
+    current: &Manifest,
+    updates: &Updates,
+    warning: Option<&Value>,
+) -> Result<()> {
+    let name = entry.file_name();
+    let name = name.to_str().ok_or(ManagerError::Rejected(
+        "invalid_generation",
+        "invalid retained generation name",
+    ))?;
+    if !valid_identifier(name)
+        || warning
+            .and_then(|value| value["preserved"].as_array())
+            .is_some_and(|entries| entries.iter().any(|value| value == name))
+        || updates.protects(name)
+        || name == current.generation_identifier
+        || current.predecessor_identifier.as_deref() == Some(name)
+    {
+        return Ok(());
+    }
+    if !entry
+        .file_type()
+        .context("cannot inspect retained generation type")?
+        .is_dir()
+    {
+        return Err(ManagerError::Rejected(
+            "invalid_generation",
+            "expected generation directory",
+        ));
+    }
+    let path = entry.path().join("manifest.json");
+    if !path
+        .symlink_metadata()
+        .context("cannot inspect retained manifest")?
+        .is_file()
+    {
+        return Err(ManagerError::Rejected(
+            "invalid_generation",
+            "expected regular generation manifest",
+        ));
+    }
+    let manifest: Manifest =
+        serde_json::from_slice(&fs::read(path).context("cannot verify generation ownership")?)?;
+    if manifest.manager != "ai-cli-manager"
+        || manifest.tool != current.tool
+        || manifest.generation_identifier != name
+    {
+        return Err(ManagerError::Rejected(
+            "invalid_generation",
+            "refusing to prune unowned data",
+        ));
+    }
+    fs::remove_dir_all(entry.path()).context("cannot prune superseded manager generation")
+}
+
+fn prune_staging(entry: fs::DirEntry) -> Result<()> {
+    if !entry
+        .file_type()
+        .context("cannot inspect staging type")?
+        .is_dir()
+    {
+        return Ok(());
+    }
+    let name = entry.file_name();
+    let Some(name) = name.to_str() else {
+        return Ok(());
+    };
+    if !valid_identifier(name) {
+        return Ok(());
+    }
+    let owner_path = entry.path().join("owner.json");
+    if !tools::entry_exists(&owner_path)? {
+        return Ok(());
+    }
+    let owner = usage::regular_json(&owner_path)?;
+    if owner["manager"] == "ai-cli-manager" && owner["generation_identifier"] == name {
+        fs::remove_dir_all(entry.path()).context("cannot remove abandoned manager staging")?;
     }
     Ok(())
 }
@@ -1043,11 +1072,23 @@ fn check_restore_destination(
 ) -> Result<()> {
     let live = environment.path("/root").join(tool.persistence().state);
     let spec = tool.persistence();
-    if tool.wrapped() && live.parent().is_some_and(Path::is_symlink) {
-        return Err(ManagerError::Rejected(
-            "unsafe_path",
-            "linked agent state parent",
-        ));
+    let root = environment.path("/root");
+    for path in [
+        &live,
+        &root.join(spec.package),
+        &environment.path(tool.launcher()),
+    ] {
+        if path
+            .ancestors()
+            .skip(1)
+            .take_while(|p| *p != root)
+            .any(Path::is_symlink)
+        {
+            return Err(ManagerError::Rejected(
+                "unsafe_path",
+                "linked agent restore parent",
+            ));
+        }
     }
     let mut conflict = tools::entry_exists(&environment.path(tool.launcher()))?;
     if tools::entry_exists(&live)? {
@@ -1106,8 +1147,11 @@ fn stage_restore(
     let journal_path = restore_journal(environment, tool);
     let recovering = match fs::read(&journal_path) {
         Ok(bytes) => {
-            serde_json::from_slice::<Value>(&bytes)?["generation_identifier"]
-                == manifest.generation_identifier
+            // Older receipts were left behind after successful restores. They
+            // cannot distinguish a partial copy from an unrelated marker loss.
+            let journal: Value = serde_json::from_slice(&bytes)?;
+            journal["interrupted_restore"] == true
+                && journal["generation_identifier"] == manifest.generation_identifier
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => false,
         Err(source) => {
@@ -1249,6 +1293,9 @@ pub(crate) fn restore(
 }
 
 fn publish_marker(environment: &Environment, tool: Tool) -> Result<()> {
+    // Consume retry authority first. A crash between these writes must
+    // require review rather than allowing another copy over initialized RAM.
+    fs::remove_file(restore_journal(environment, tool)).context("cannot retire restore journal")?;
     fs::write(environment.path(tool.marker()), "ai-cli-manager restored\n")
         .context("cannot publish boot restore marker")
 }
@@ -1264,28 +1311,14 @@ fn install_prepared(
     let candidate = temporary.path().join("root");
     let spec = tool.persistence();
     let live = environment.path("/root").join(spec.state);
-    let journal_path = restore_journal(environment, tool);
-    write_json(
-        &journal_path,
-        &json!({"generation_identifier":manifest.generation_identifier}),
-    )?;
     if recovering {
-        if let Some(file) = spec.credential
-            && tools::entry_exists(&environment.path("/root").join(file))?
-            && !same_credential(
-                tool,
-                &candidate.join(file),
-                &environment.path("/root").join(file),
-                true,
-            )?
-        {
-            return Err(ManagerError::Rejected(
-                "needs_attention",
-                "conflicting credentials after interrupted restore",
-            ));
-        }
+        verify_partial_restore(environment, tool, &candidate, &manifest.package, deadline)?;
         merge_recovery(&candidate, &environment.path("/root"), tool)?;
     }
+    write_json(
+        &restore_journal(environment, tool),
+        &json!({"generation_identifier":manifest.generation_identifier,"interrupted_restore":true}),
+    )?;
     tools::transfer(
         environment,
         &candidate.join(spec.state),
@@ -1317,6 +1350,85 @@ fn install_prepared(
     Ok(OperationOutcome::persisted(
         json!({"generation_identifier":manifest.generation_identifier}),
     ))
+}
+
+fn verify_partial_restore(
+    environment: &Environment,
+    tool: Tool,
+    candidate: &Path,
+    package: &PackageSelection,
+    deadline: Instant,
+) -> Result<()> {
+    let conflict = || {
+        ManagerError::Rejected(
+            "needs_attention",
+            "live state changed after interrupted restore; preserve it before retrying",
+        )
+    };
+    if tools::entry_exists(&environment.path(tool.launcher()))?
+        && tools::inspect_live(environment, tool)? != *package
+    {
+        return Err(conflict());
+    }
+    let root = environment.path("/root");
+    let spec = tool.persistence();
+    let history = Path::new(spec.state).join("history.jsonl");
+    let mergeable = |relative: &Path| {
+        (relative == history
+            || spec
+                .merge_json
+                .iter()
+                .any(|file| relative == Path::new(file)))
+            && [root.join(relative), candidate.join(relative)]
+                .iter()
+                .all(|file| file.is_file() && !file.is_symlink())
+    };
+    for file in spec.extra_files {
+        if tools::entry_exists(&root.join(file))? && !mergeable(Path::new(file)) {
+            return Err(conflict());
+        }
+    }
+    // Compare in reverse: missing live files are expected after interruption.
+    // Every existing file or link must match the staged copy unless merged.
+    for dir in [spec.state, spec.package] {
+        if dir == spec.package && Path::new(dir).starts_with(spec.state) {
+            continue;
+        }
+        let live = root.join(dir);
+        if !tools::entry_exists(&live)? {
+            continue;
+        }
+        if !live.is_dir() || live.is_symlink() {
+            return Err(conflict());
+        }
+        // --force lets the dry run report directory-to-link conflicts as
+        // itemized differences instead of exiting with transfer error 23.
+        let mut args = vec!["--dry-run".into(), "--force".into(), "-rlDci".into()];
+        for relative in spec
+            .merge_json
+            .iter()
+            .map(Path::new)
+            .chain([history.as_path()])
+        {
+            if let Ok(path) = relative.strip_prefix(dir)
+                && mergeable(relative)
+            {
+                args.push(format!("--exclude=/{}", path.display()).into());
+            }
+        }
+        args.extend([
+            "--".into(),
+            live.join("").into_os_string(),
+            candidate.join(dir).join("").into_os_string(),
+        ]);
+        if !crate::process::run_checked(environment, "rsync", &args, deadline)?.is_empty() {
+            return Err(conflict());
+        }
+    }
+    if tools::active_tool(environment, tool)? {
+        return Err(conflict());
+    }
+    Ok(())
 }
 
 fn merge_recovery(candidate: &Path, live_root: &Path, tool: Tool) -> Result<()> {
@@ -1361,10 +1473,14 @@ pub(crate) fn status_summary(environment: &Environment, tool: Tool) -> Result<Va
     let storage = StorageLease::acquire(environment, tool, false)?;
     let generation = selected(environment, &storage, tool, "current", false)?;
     let mut receipts = Vec::new();
+    let mut cleanup_warning = false;
     for name in ["last-success.json", "last-update.json"] {
         let receipt = match crate::configuration::read_optional(&storage.root().join(name))? {
             Some(bytes) => {
                 let value: Value = serde_json::from_slice(&bytes)?;
+                if name == "last-success.json" {
+                    cleanup_warning = value["cleanup_warning"].is_string();
+                }
                 value["completed_at"].as_u64()
             }
             None => None,
@@ -1372,6 +1488,6 @@ pub(crate) fn status_summary(environment: &Environment, tool: Tool) -> Result<Va
         receipts.push(receipt);
     }
     Ok(
-        json!({"updates":Updates::read(&storage.root())?.summary(),"available_bytes":storage.available_bytes()?,"recovery_warning":recovery_warning(&storage.root())?.is_some(),"persistence_method":generation.as_ref().map(|(_,manifest)|if manifest.incremental {"hardlink"}else{"copy"}),"live_package_error":generation.as_ref().and_then(|(_,manifest)|manifest.live_package_error.as_ref()),"version":generation.map(|(_,manifest)|manifest.package.version),"last_backup":receipts[0],"last_update":receipts[1]}),
+        json!({"cleanup_warning":cleanup_warning,"updates":Updates::read(&storage.root())?.summary(),"available_bytes":storage.available_bytes()?,"recovery_warning":recovery_warning(&storage.root())?.is_some(),"persistence_method":generation.as_ref().map(|(_,manifest)|if manifest.incremental {"hardlink"}else{"copy"}),"live_package_error":generation.as_ref().and_then(|(_,manifest)|manifest.live_package_error.as_ref()),"version":generation.map(|(_,manifest)|manifest.package.version),"last_backup":receipts[0],"last_update":receipts[1]}),
     )
 }

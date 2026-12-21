@@ -109,7 +109,7 @@ printf '%s\n' '{"valid_for":[]}' >"$r/mnt/user/appdata/opencode/authentication.j
 for tool in pi opencode; do run_job restore --tool "$tool"; done
 # Simulate interruption after copying the sanitized database but before publishing the marker.
 mv "$r/root/.opencode-persist-restored" "$r/held-marker"
-jq '{generation_identifier}' "$current/manifest.json" >"$r/run/ai-cli-manager/restore-opencode.json"
+jq '{generation_identifier, interrupted_restore: true}' "$current/manifest.json" >"$r/run/ai-cli-manager/restore-opencode.json"
 run_job restore --tool opencode
 test -e "$r/root/.opencode-persist-restored"
 python3 - "$r/root/.opencode-managed/data/opencode/opencode.db" "$oc_id" <<'PYTHON'

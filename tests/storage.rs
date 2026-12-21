@@ -274,3 +274,42 @@ fn keep_live_cannot_silently_substitute_another_stores_package() {
         moved
     );
 }
+
+#[test]
+fn incomplete_retention_warns_without_failing_committed_saves() {
+    let fixture = prepared();
+    let root = fixture.root().join("mnt/user/appdata/claude-code");
+    let generations = root.join("generations");
+    let orphan = generations.join("generation-private-orphan");
+    fs::create_dir(&orphan).unwrap();
+    fs::write(orphan.join("keep"), "unowned").unwrap();
+    let mut last = fs::read_link(root.join("current")).unwrap();
+    for value in ["new", "newer"] {
+        fixture.write("root/.claude/history.jsonl", value);
+        let job = fixture.wait(&fixture.json(&["backup", "--tool", "claude"]));
+        assert_eq!(job["state"], "succeeded", "{job}");
+        assert_eq!(fs::read_link(root.join("previous")).unwrap(), last);
+        last = fs::read_link(root.join("current")).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("current/root/.claude/history.jsonl")).unwrap(),
+            value
+        );
+        let receipt: Value =
+            serde_json::from_slice(&fs::read(root.join("last-success.json")).unwrap()).unwrap();
+        assert_eq!(
+            receipt["generation_identifier"],
+            last.file_name().unwrap().to_str().unwrap()
+        );
+        assert_eq!(fs::read_dir(&generations).unwrap().count(), 3);
+        assert_eq!(fs::read_to_string(orphan.join("keep")).unwrap(), "unowned");
+        let status = fixture.json(&["status", "--tool", "claude"]);
+        assert_eq!(status["tools"]["claude"]["cleanup_warning"], true);
+        assert!(!status.to_string().contains("private-orphan"));
+    }
+    fs::rename(orphan, root.join("quarantined")).unwrap();
+    let job = fixture.wait(&fixture.json(&["backup", "--tool", "claude"]));
+    assert_eq!(job["state"], "succeeded", "{job}");
+    let status = fixture.json(&["status", "--tool", "claude"]);
+    assert_eq!(status["tools"]["claude"]["cleanup_warning"], false);
+    assert_eq!(fs::read_dir(generations).unwrap().count(), 2);
+}

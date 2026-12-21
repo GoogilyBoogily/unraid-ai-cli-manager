@@ -545,3 +545,109 @@ fn disabling_encryption_after_key_loss_replaces_only_from_live_state() {
     assert_eq!(job["state"], "succeeded", "{job}");
     assert!(!f.root().join(auth).exists());
 }
+
+const CHAT: &str = "root/.claude/projects/example/chat.jsonl";
+const RECEIPT: &str = "run/ai-cli-manager/restore-claude.json";
+fn restored_job(f: &common::Fixture) -> serde_json::Value {
+    f.wait(&f.json(&["restore", "--tool", "claude"]))
+}
+fn saved_conversation() -> common::Fixture {
+    let f = prepared();
+    f.write(CHAT, "saved");
+    f.write("root/.claude/history.jsonl", "one\ntwo\n");
+    assert_eq!(backup(&f)["state"], "succeeded");
+    simulate_cold_boot(&f);
+    f
+}
+#[test]
+fn completed_restore_cannot_authorize_another_copy_after_marker_loss() {
+    let f = saved_conversation();
+    assert_eq!(restored_job(&f)["state"], "succeeded");
+    fs::remove_file(f.root().join("root/.claude-persist-restored")).unwrap();
+    f.write(CHAT, "newer");
+    assert_eq!(restored_job(&f)["error_code"], "needs_attention");
+    assert_eq!(fs::read_to_string(f.root().join(CHAT)).unwrap(), "newer");
+    assert!(!f.root().join(RECEIPT).exists());
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &fs::read(
+            f.root()
+                .join("mnt/user/appdata/claude-code/current/manifest.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    f.write(
+        RECEIPT,
+        &serde_json::json!({"generation_identifier":manifest["generation_identifier"]}).to_string(),
+    );
+    f.write(CHAT, "saved");
+    assert_eq!(restored_job(&f)["error_code"], "needs_attention");
+}
+
+fn interrupted_copy() -> common::Fixture {
+    let f = saved_conversation();
+    f.executable(
+        "bin/rsync",
+        r#"#!/bin/sh
+for destination; do :; done
+/usr/bin/rsync "$@" || exit 1
+case "$destination" in */root/.claude/) exit 23;; esac
+"#,
+    );
+    assert_eq!(restored_job(&f)["error_code"], "command_failed");
+    assert!(f.root().join(RECEIPT).is_file());
+    assert!(f.root().join(CHAT).is_file());
+    f.executable("bin/rsync", "#!/bin/sh\nexec /usr/bin/rsync \"$@\"\n");
+    f
+}
+
+#[test]
+fn interrupted_restore_preserves_changed_conversation() {
+    let f = interrupted_copy();
+    f.write(CHAT, "newer");
+    assert_eq!(restored_job(&f)["error_code"], "needs_attention");
+    assert_eq!(fs::read_to_string(f.root().join(CHAT)).unwrap(), "newer");
+    assert!(!f.root().join("root/.claude-persist-restored").exists());
+}
+
+#[test]
+fn interrupted_restore_retries_partial_copy_and_merges_settings_and_history() {
+    let f = interrupted_copy();
+    fs::remove_file(f.root().join(CHAT)).unwrap();
+    f.write("root/.claude/history.jsonl", "two\nthree\n");
+    f.write("root/.claude/settings.json", r#"{"answer":123}"#);
+    let result = restored_job(&f);
+    assert_eq!(result["state"], "succeeded", "{result}");
+    assert_eq!(fs::read_to_string(f.root().join(CHAT)).unwrap(), "saved");
+    assert_eq!(
+        fs::read_to_string(f.root().join("root/.claude/history.jsonl")).unwrap(),
+        "one\ntwo\nthree\n"
+    );
+    let settings: serde_json::Value =
+        serde_json::from_slice(&fs::read(f.root().join("root/.claude/settings.json")).unwrap())
+            .unwrap();
+    assert_eq!(settings["answer"], 123);
+    assert!(!f.root().join(RECEIPT).exists());
+}
+
+#[test]
+fn interrupted_restore_rejects_redirected_state_and_package_parents() {
+    let f = interrupted_copy();
+    let home = f.root().join("root");
+    fs::rename(home.join(".claude/projects"), home.join("outside")).unwrap();
+    symlink(home.join("outside"), home.join(".claude/projects")).unwrap();
+    assert_eq!(restored_job(&f)["error_code"], "needs_attention");
+    fs::create_dir_all(home.join(".local")).unwrap();
+    symlink(home.join("outside"), home.join(".local/share")).unwrap();
+    assert_eq!(restored_job(&f)["error_code"], "unsafe_path");
+    assert!(!home.join("outside/claude").exists());
+}
+
+#[test]
+fn stale_receipt_does_not_block_a_clean_restore() {
+    let f = saved_conversation();
+    f.write(RECEIPT, r#"{"generation_identifier":"old"}"#);
+    let result = restored_job(&f);
+    assert_eq!(result["state"], "succeeded", "{result}");
+    assert!(!f.root().join(RECEIPT).exists());
+}

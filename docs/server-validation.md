@@ -195,7 +195,9 @@ All test terminals exited. No array events, reboot, automatic recovery or daemon
 
 ## BadDong 0.10.0 upgrade ordering
 
-BadDong 7.4.1 rejected 0.10.0 as older than 0.9.6. The supervised pilot used Plugin Manager’s forced option after verifying the version and package. Both the install and bulk update paths compare version strings with `strcmp`. On the next supervised upgrade, verify normal installation without forcing, the registered plugin version, package digest and manager preflight. No live 0.10.1 upgrade has been tested.
+BadDong 7.4.1 rejected 0.10.0 as older than 0.9.6. The supervised pilot used Plugin Manager’s forced option after verifying the version and package. Both the install and bulk update paths compare version strings with `strcmp`. The normal upgrade to 0.10.1 (`3180bef`) succeeded without forcing. Plugin Manager registered `0000.0010.0001`. Both agent preflights passed. The installed package matched SHA256 `861a7ec5819ea203441e99b23b209b50f96b84fb9a4ba660711e27c3036cd9d8`.
+
+DongDaDong 7.4.1 installed the same package with all agents and Herdr disabled. Claude preflight matched the legacy installation. Both UserScripts schedule files, the Claude persistence script and its boot marker matched their pre-install checksums. No migration or array event ran.
 
 ## BadDong 0.9.6 managed Codex resume
 

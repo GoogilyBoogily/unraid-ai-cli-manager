@@ -1361,3 +1361,76 @@ fn repeat_alerts_obey_cooldown_and_severity() {
     assert_eq!(save()["state"], "succeeded");
     assert!(!messages().contains("recovered"));
 }
+
+#[test]
+fn fresh_setup_retries_without_adopting_after_save_or_cron_failure() {
+    for failure in ["save", "cron", "cron_reboot"] {
+        let f = common::Fixture::new();
+        f.mount();
+        f.manager_programs();
+        installer(&f, "1.1.0");
+        let settings = "boot/config/plugins/ai-cli-manager/settings.json";
+        f.write(settings,r#"{"backup_interval_minutes":15,"claude":{"enabled":false,"initialized":false,"automatic_updates":true},"codex":{"enabled":false,"initialized":false,"automatic_updates":true}}"#);
+        if failure == "save" {
+            f.executable("bin/rsync", "#!/bin/sh\nexit 28\n");
+        } else {
+            f.executable("bin/update_cron", "#!/bin/sh\nmkdir \"$AI_CLI_MANAGER_TEST_ROOT/failed-once\" 2>/dev/null && exit 1\nexit 0\n");
+        }
+        let init = || f.wait(&f.json(&["__internal", "initialize", "--tool", "claude"]));
+        let first = init();
+        assert_eq!(first["state"], "failed", "{first}");
+        assert_eq!(first["installation"], "succeeded", "{first}");
+        assert_eq!(
+            first["persistence"],
+            if failure == "save" {
+                "failed"
+            } else {
+                "succeeded"
+            },
+            "{first}"
+        );
+        assert!(f.root().join("root/.local/bin/claude").exists());
+        assert!(!f.root().join("root/.claude-persist-restored").exists());
+        let receipt = f
+            .root()
+            .join("mnt/user/appdata/claude-code/fresh-install.json");
+        assert!(receipt.is_file());
+        if failure == "save" {
+            let launcher = f.root().join("root/.local/bin/claude");
+            let original = fs::read_link(&launcher).unwrap();
+            let replacement = f.root().join("root/.local/share/claude/versions/1.2.0");
+            fs::copy(&launcher, &replacement).unwrap();
+            fs::remove_file(&launcher).unwrap();
+            std::os::unix::fs::symlink(&replacement, &launcher).unwrap();
+            assert_eq!(init()["error_code"], "selection_changed");
+            assert_eq!(fs::read_link(&launcher).unwrap(), replacement);
+            fs::remove_file(&launcher).unwrap();
+            std::os::unix::fs::symlink(original, launcher).unwrap();
+        }
+        if failure == "cron_reboot" {
+            fs::rename(f.root().join("root"), f.root().join("prior-ram")).unwrap();
+            fs::create_dir(f.root().join("root")).unwrap();
+            fs::rename(f.root().join("run"), f.root().join("prior-run")).unwrap();
+            fs::rename(f.root().join("usr/local/bin"), f.root().join("prior-bin")).unwrap();
+        }
+        f.manager_programs();
+        f.executable("bin/curl", "#!/bin/sh\nexit 1\n");
+        let retry = init();
+        assert_eq!(retry["state"], "succeeded", "{retry}");
+        assert_eq!(retry["installation"], "not_attempted");
+        assert_eq!(retry["persistence"], "succeeded");
+        assert!(f.root().join("root/.claude-persist-restored").is_file());
+        assert!(!receipt.exists());
+        let saved: Value =
+            serde_json::from_slice(&fs::read(f.root().join(settings)).unwrap()).unwrap();
+        assert_eq!(saved["claude"]["upstream_enabled"], true);
+        assert!(
+            fs::read_to_string(
+                f.root()
+                    .join("boot/config/plugins/ai-cli-manager/schedule.cron")
+            )
+            .unwrap()
+            .contains("--operation update --tool claude")
+        );
+    }
+}

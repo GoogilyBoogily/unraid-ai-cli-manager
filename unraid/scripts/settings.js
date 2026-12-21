@@ -295,6 +295,7 @@
         if (tool.persistence_method) field(list, 'Last save method', tool.persistence_method === 'hardlink' ? 'Incremental with hardlinks' : 'Independent copy');
         if (tool.last_backup_package_error) field(notices, 'Package warning', 'The last save used a cached package. Check the live installation.');
         if (tool.recovery_warning) field(notices, 'Recovery warning', 'Restored a previous generation. Check recent conversations and sign in again if needed.');
+        if (tool.cleanup_warning) field(notices, 'Cleanup incomplete', 'State was saved. Check storage permissions and retained generations. Cleanup retries after the next save.');
         field(list, 'Last successful update', date(tool.last_successful_update));
         field(tool.restart_required ? notices : list, 'Restart required', tool.restart_required ? 'Finish active work before restarting (' + Object.keys(tool.restart_reasons).filter(key => tool.restart_reasons[key]).join(', ') + ')' : 'No');
         field(list, 'Native update policy', !tool.native_update_policy.configured ? 'Check configuration' :

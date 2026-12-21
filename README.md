@@ -6,7 +6,7 @@ One Unraid plugin for root's host-native Claude Code, Codex, OpenCode and Pi Cod
 
 **Pilot build. Server validation is in progress.** Installation and adoption have been exercised on one Unraid 7.4.1 host. The package targets x86_64 Unraid 7.3.4 through major version 7. Unraid 8 and prerelease OS versions are excluded. Compatibility bounds aren't a claim that every accepted version has been tested.
 
-Unraid displays release 0.10.1 as `0000.0010.0001`. See [version ordering](docs/distribution.md#version-ordering) for the mapping.
+Unraid displays release 0.10.2 as `0000.0010.0002`. See [version ordering](docs/distribution.md#version-ordering) for the mapping.
 
 ## Dashboard in 0.9.5
 

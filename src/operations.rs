@@ -480,8 +480,29 @@ pub(crate) fn initialize(
         }
         generations::restore(environment, tool, deadline)?;
     }
-    let fresh = !launcher_present && !environment.path(tool.launcher()).exists();
-    if !fresh
+    let install = !launcher_present && !launcher.exists();
+    let pending = "fresh-install.json";
+    let retry = if !install && tools::entry_exists(&store.join(pending))? {
+        let storage = generations::StorageLease::acquire(environment, tool, false)?;
+        let path = storage.root().join(pending);
+        if !path
+            .symlink_metadata()
+            .context("cannot inspect initialization receipt")?
+            .is_file()
+        {
+            return Err(ManagerError::Rejected(
+                "needs_attention",
+                "invalid initialization receipt",
+            ));
+        }
+        Some(serde_json::from_slice::<tools::PackageSelection>(
+            &std::fs::read(path).context("cannot read initialization receipt")?,
+        )?)
+    } else {
+        None
+    };
+    let fresh = install || retry.is_some();
+    if !install
         && !environment.path(tool.marker()).is_file()
         && tools::active_tool(environment, tool)?
     {
@@ -490,10 +511,16 @@ pub(crate) fn initialize(
             "active sessions have no valid initialization marker",
         ));
     }
-    if !fresh {
-        tools::inspect_live(environment, tool)?;
+    if !install {
+        let live = tools::inspect_live(environment, tool)?;
+        if retry.as_ref().is_some_and(|expected| expected != &live) {
+            return Err(ManagerError::Rejected(
+                "selection_changed",
+                "live installation differs from unfinished setup",
+            ));
+        }
     }
-    let fresh_target = if fresh {
+    let fresh_target = if install {
         Some(Target {
             version: upstream::resolve(
                 environment,
@@ -508,9 +535,11 @@ pub(crate) fn initialize(
     let policy = configuration::plan_policy(environment, tool, fresh && consent)?;
     let before = environment.settings()?;
     let mut migration = crate::migration::begin(environment, tool, &policy)?;
-    let result: Result<OperationOutcome> = (|| {
+    let mut outcome = OperationOutcome::unchanged(json!({}));
+    let result: Result<()> = (|| {
         configuration::apply_policy(environment, &policy)?;
         if let Some(selected) = &fresh_target {
+            outcome.installation = AttemptOutcome::Failed;
             let (package, created) = install_candidate(environment, tool, selected, deadline)?;
             if tools::active_tool(environment, tool)?
                 || tools::entry_exists(&environment.path(tool.launcher()))?
@@ -520,35 +549,41 @@ pub(crate) fn initialize(
                     "live installation appeared during setup",
                 ));
             }
-            tools::install_launchers(environment, tool, &package)?;
+            // Keep the selected version across a failed save or registration, even
+            // if the next Initialize has to restore the saved package after reboot.
+            let storage = generations::StorageLease::acquire(environment, tool, true)?;
             if created {
-                let storage = generations::StorageLease::acquire(environment, tool, true)?;
                 let mut updates = generations::Updates::read(&storage.root())?;
                 updates.own(&package.version, false);
                 updates.save(&storage.root())?;
             }
+            replace_json(&storage.root().join(pending), &package)?;
+            tools::install_launchers(environment, tool, &package)?;
+            outcome.installation = AttemptOutcome::Succeeded;
         }
+        outcome.persistence = AttemptOutcome::Failed;
         let generation = generations::capture_with_live_package(environment, tool, deadline)?;
+        outcome.persistence = AttemptOutcome::Succeeded;
+        outcome.details =
+            json!({"generation_identifier":generation.manifest.generation_identifier});
         if let Some(transaction) = &mut migration {
             transaction.disable(environment)?;
         }
         configuration::activate(environment, tool, fresh)?;
         configuration::record_policy(environment, tool)?;
-        crate::environment::write_bytes(
-            &environment.path(tool.marker()),
-            b"ai-cli-manager initialized\n",
-        )?;
         if let Some(transaction) = &mut migration {
             transaction.commit(environment)?;
         }
         crate::unraid::reconcile_cron(environment)?;
-        let mut outcome = OperationOutcome::persisted(
-            json!({"generation_identifier":generation.manifest.generation_identifier}),
-        );
+        crate::environment::write_bytes(
+            &environment.path(tool.marker()),
+            b"ai-cli-manager initialized\n",
+        )?;
         if fresh {
-            outcome.installation = AttemptOutcome::Succeeded;
+            std::fs::remove_file(generation.storage.root().join(pending))
+                .context("cannot retire initialization receipt")?;
         }
-        Ok(outcome)
+        Ok(())
     })();
     if let Err(error) = result {
         let rollback = (|| {
@@ -559,9 +594,13 @@ pub(crate) fn initialize(
             configuration::rollback_policy(environment, &policy)?;
             crate::unraid::reconcile_cron(environment)
         })();
-        return Err(error.after_rollback(rollback));
+        let error = error.after_rollback(rollback);
+        if error.code() == "cancelled" {
+            return Err(error);
+        }
+        outcome.failure = Some(SafeFailure::from(&error));
     }
-    result
+    Ok(outcome)
 }
 
 pub(crate) fn execute(
