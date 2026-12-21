@@ -8,6 +8,8 @@
 ### @VERSION@
 Protect live files on restore retries. Report cleanup warnings separately from completed saves.
 Keep fresh install settings when retrying after a failed save or cron change.
+Start Core before granting recovery. Explicitly disabling or enabling Core clears recovery grants. Restarts preserve them.
+Keep session history available offline. Detect linked agent homes before setup.
 Unraid displays @PLUGIN_VERSION@ so updates sort correctly across digit changes.
 Select optional machine folders for Claude and Codex in Skillshare. Disable those syncs before downgrading.
 Sessions distinguishes managed stops from interruptions.

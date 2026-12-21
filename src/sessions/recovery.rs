@@ -345,6 +345,9 @@ pub(crate) fn decide(
     cwd: Option<String>,
     confirmed: bool,
 ) -> Result<Value> {
+    if matches!(decision, Decision::Remap) {
+        herdr::require_ready(env, env.settings()?.herdr_enabled)?;
+    }
     if !confirmed || env.stopping() {
         return Err(INVALID_RECORD);
     }

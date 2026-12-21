@@ -14,6 +14,7 @@ fn adoption(environment: &Environment, tool: Tool, path: &str) -> Result<Value> 
     if jobs::active(environment, tool)? {
         return Err(ManagerError::Rejected("busy", "tool job is running"));
     }
+    tools::check_state_directory(environment, tool)?;
     let legacy = migration::inspect(environment, tool)?;
     let parent = storage::parent(environment, path)?;
     let root =

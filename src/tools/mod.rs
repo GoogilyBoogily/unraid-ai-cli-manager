@@ -153,6 +153,22 @@ fn check_launcher(path: &Path, script: &str) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn check_state_directory(environment: &Environment, tool: Tool) -> Result<()> {
+    let state = environment.path("/root").join(tool.persistence().state);
+    match state.symlink_metadata() {
+        Ok(metadata) if metadata.is_symlink() => Err(ManagerError::Rejected(
+            "linked_agent_home",
+            "Agent home is a symbolic link. Preserve the target and migrate to a RAM directory before setup.",
+        )),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(ManagerError::Io {
+            context: "cannot inspect agent home",
+            source,
+        }),
+    }
+}
+
 pub(crate) fn inspect_live(environment: &Environment, tool: Tool) -> Result<PackageSelection> {
     if let Some(script) = launcher_script(environment, tool) {
         check_launcher(&environment.path(tool.launcher()), &script)?;

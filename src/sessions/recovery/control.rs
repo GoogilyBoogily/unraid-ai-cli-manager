@@ -142,8 +142,9 @@ pub(crate) fn request(env: &Environment) -> Result<Value> {
 }
 fn ready(env: &Environment, tool: Tool) -> Result<ProcessIdentity> {
     let settings = env.settings()?;
-    let report = &crate::operations::status(env, ToolSelection::All)?["tools"][tool.name()];
-    if !settings.herdr_enabled
+    let status = crate::operations::status(env, ToolSelection::All)?;
+    let report = &status["tools"][tool.name()];
+    if status["herdr"]["ready"] != true
         || report["accepting_sessions"] != true
         || report["session_warning"] != false
         || report["session_recovered"] != false

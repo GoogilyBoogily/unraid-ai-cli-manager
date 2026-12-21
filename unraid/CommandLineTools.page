@@ -202,7 +202,8 @@ Icon="terminal"
 <?php endif; ?>
 </details>
 <details><summary>Herdr recovery <span data-auto-summary></span></summary>
-<label><input type="checkbox" data-setting="allow_root_recovery"> Allow Herdr to automatically resume interrupted sessions as root.</label>
+<label><input type="checkbox" data-setting="allow_root_recovery" disabled> Allow Herdr to automatically resume interrupted sessions as root.</label>
+<p data-recovery-help hidden></p>
 <?php if (in_array($tool, ['pi', 'opencode'], true)): ?>
 <p>This permission also allows manual launches through Herdr. Trusted extensions can run at startup.</p>
 <?php endif; ?>

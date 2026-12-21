@@ -228,34 +228,53 @@ fn session_control_rejects_untrusted_arguments_and_missing_terminals() {
 }
 
 #[test]
-fn recovery_permission_is_opt_in_and_independent_of_core() {
+fn recovery_grant_requires_ready_core_but_revocation_works_offline() {
     let f = Fixture::new();
     f.mount();
     f.manager_programs();
     let args = &["__internal", "settings"];
+    let path = f
+        .root()
+        .join("boot/config/plugins/ai-cli-manager/settings.json");
     let status = || f.json(&["status", "--tool", "all", "--json"]);
     assert!(!input(&f, args, json!({"allow_root_recovery":true})));
     for tool in ["claude", "codex", "opencode", "pi"] {
+        let initial = fs::read(&path).unwrap();
+        assert!(!input(
+            &f,
+            args,
+            json!({"tool":tool,"allow_root_recovery":true})
+        ));
+        assert_eq!(initial, fs::read(&path).unwrap());
+        let mut old: Value = serde_json::from_slice(&initial).unwrap();
+        old[tool] = json!({"enabled":true,"initialized":true,"automatic_updates":true,"allow_root_recovery":true});
+        fs::write(&path, old.to_string()).unwrap();
+        let report = status();
+        assert_eq!(report["herdr"]["enabled"], false);
         assert_eq!(
-            status()["tools"][tool]["root_recovery_consent_required"],
+            report["tools"][tool]["root_recovery_consent_required"],
             true
         );
-        for allow in [true, false] {
-            assert!(input(
-                &f,
-                args,
-                json!({"tool":tool,"allow_root_recovery":allow})
-            ));
-            let report = status();
-            assert_eq!(report["herdr"]["enabled"], false);
-            for other in ["claude", "codex", "opencode", "pi"] {
-                assert_eq!(
-                    report["tools"][other]["root_recovery_consent_required"],
-                    other != tool || !allow
-                );
-            }
-        }
+        assert!(input(
+            &f,
+            args,
+            json!({"tool":tool,"allow_root_recovery":false})
+        ));
+        assert_ne!(
+            status()["tools"][tool]["settings"]["allow_root_recovery"],
+            true
+        );
+        fs::write(&path, initial).unwrap();
     }
+    let mut settings: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    settings["herdr_enabled"] = json!(true);
+    fs::write(&path, settings.to_string()).unwrap();
+    assert_eq!(status()["herdr"]["ready"], false);
+    assert!(!input(
+        &f,
+        args,
+        json!({"tool":"claude","allow_root_recovery":true})
+    ));
 }
 
 #[test]

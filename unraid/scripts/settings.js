@@ -89,7 +89,7 @@
     const setup = unavailable || !tool.settings.initialized;
     const repair = tool.hook_health === 'Missing' || tool.errors.some(error =>
       ['migration_recovery_required', 'native_update_policy_changed'].includes(error.code));
-    section.querySelector('[data-setup]').hidden = !setup && !repair;
+    section.querySelector('[data-setup]').hidden = !!tool.linked_home || (!setup && !repair);
     section.querySelector('[data-primary]').hidden = setup;
     section.querySelector('[data-maintenance]').hidden = setup;
     section.querySelector('.aim-metrics').hidden = setup && !tool.versions?.installed;
@@ -98,13 +98,12 @@
     section.querySelector('[data-adoption]').hidden = !setup && !repair;
     const settings = tool.settings;
     const toggle = value => value ? 'On' : 'Off';
-    section.querySelector('[data-auto-summary]').textContent = unavailable ? 'Unknown' : toggle(settings.allow_root_recovery);
     section.querySelector('[data-encryption-summary]').textContent = unavailable ? 'Unknown' : toggle(settings.encrypt_credentials);
     section.querySelector('[data-updates-summary]').textContent = unavailable ? 'Unknown' :
       !settings.upstream_enabled ? 'Paused' : settings.automatic_updates ? 'Automatic' : 'Manual';
     const consent = section.querySelector('[data-host-consent]');
     if (consent) {
-      consent.closest('label').hidden = !setup;
+      consent.closest('label').hidden = !setup || !!tool.linked_home;
       if (!setup) consent.checked = false;
     }
     section.querySelector('[data-installed]').textContent = unavailable ? '—' : tool.versions.installed || 'Missing';
@@ -129,7 +128,7 @@
   async function finishSubmission(control) {
     await pending;
     submitting--;
-    if (!control.dataset.action) control.disabled = false;
+    if (!control.dataset.action && !control.dataset.herdr && control.dataset.setting !== 'allow_root_recovery') control.disabled = false;
     await refresh();
   }
   async function loadStatus() {
@@ -147,20 +146,25 @@
       const agents = Object.values(status.tools);
       const enabled = agents.filter(tool => tool.settings?.enabled);
       const unknown = agents.some(tool => tool.status_unavailable);
+      const coreReady = !!(core?.enabled && core.ready && !core.busy);
       const recovering = enabled.filter(tool => tool.settings.allow_root_recovery);
+      const waiting = Object.entries(status.tools).filter(([,tool]) => tool.settings?.enabled && !tool.accepting_sessions)
+        .map(([name,tool]) => name + (['expired','invalid','missing_or_external'].includes(tool.authentication_evidence)
+          ? ' (check terminal sign-in)' : tool.restart_required ? ' (restart required)' : ' (check Overview)'));
       root.querySelector('[data-agent-count]').textContent = unknown ? 'Agent status incomplete' :
         enabled.length ? enabled.filter(tool => tool.readiness === 'ready').length + ' of ' + enabled.length + ' enabled agents · State ready' : 'No agents enabled';
       root.querySelector('[data-recovery-summary]').textContent = unknown ? 'Recovery status incomplete' :
-        'Auto recovery · ' + (recovering.length ? recovering.length + ' opted in' : 'Off');
+        'Auto recovery · ' + (!core?.enabled ? 'Off' : !coreReady && recovering.length ? 'Waiting for Herdr' : recovering.length ? recovering.length + ' opted in' : 'Off');
       root.querySelector('[data-core-summary]').textContent = 'Herdr · Unknown';
       if (core) {
         const state = core.busy ? 'Working' : core.ready ? 'Ready' : core.enabled ? 'Waiting' : 'Disabled';
         root.querySelector('[data-core-summary]').textContent = 'Herdr · ' + (core.error ? 'Needs attention' : state);
         root.querySelector('[data-core-status]').textContent =
           `Core ${core.version} · ${state} · Tailscale interface ${core.tailscale_interface ? 'detected' : 'not detected'}` +
-          (core.error ? ` · ${core.error}` : '');
+          (!coreReady && waiting.length ? ' · Waiting for ' + waiting.join(', ') : '') +
+          (core.error && core.error !== 'waiting_for_agents' ? ` · ${core.error}` : '');
         root.querySelectorAll('[data-herdr]').forEach(button => {
-          button.disabled = core.busy || (button.dataset.herdr === 'disable' ? !core.enabled : core.ready);
+          button.disabled = core.busy || (button.dataset.herdr === 'disable' ? !core.enabled : core.ready || waiting.length > 0);
         });
       }
       if (!retentionEdited) retention.value = status.closed_session_days;
@@ -191,9 +195,15 @@
         const blocker = tool.status_unavailable ? 'Agent status unavailable.' :
           !tool.settings.initialized ? 'Set up this agent in Overview.' :
           tool.session_warning || tool.session_recovered ? 'Review the session index warning in Overview.' :
-          !core?.ready ? 'Check Herdr Core and agent readiness in Overview.' :
+          !coreReady ? 'Start Herdr Core under Herdr to manage sessions.' :
           !tool.accepting_sessions ? 'Check agent readiness in Overview. ' + signIn(tool) :
           needsConsent ? 'Review the Herdr recovery permission under Agents.' : '';
+        panel.toggleAttribute('data-no-core', !coreReady);
+        panel.toggleAttribute('data-no-launch', !!blocker);
+        panel.querySelectorAll('[data-session-control]').forEach(button => {
+          button.disabled = !coreReady || (button.dataset.sessionControl === 'launch' && !!blocker);
+        });
+        panel.querySelector('[data-new]').hidden = !coreReady;
         panel.querySelector('[data-session-help]').textContent = blocker || signIn(tool);
         if (tool.status_unavailable) {
           section.querySelector('[data-action="restore-version"]').hidden = true;
@@ -218,12 +228,21 @@
         const override = section.querySelector('[data-profile]');
         override.disabled = busy;
         if (document.activeElement !== override) override.value = tool.settings.save_profile || 'inherit';
+        const recoveryHelp = section.querySelector('[data-recovery-help]');
+        const optedIn = !!tool.settings.allow_root_recovery;
+        const reason = !coreReady ? 'Start Herdr Core under Herdr first.' :
+          !tool.settings.initialized || !tool.settings.enabled ? 'Initialize and enable this agent first.' : '';
+        recoveryHelp.hidden = !reason;
+        recoveryHelp.textContent = reason + (optedIn ? ' You can revoke the saved permission now.' : '');
+        section.querySelector('[data-auto-summary]').textContent =
+          optedIn ? (reason ? 'Inactive' : 'On') : (reason ? 'Unavailable' : 'Off');
         section.querySelectorAll('[data-setting]').forEach(input => {
           input.checked = tool.settings[input.dataset.setting];
-          input.disabled = busy || (input.dataset.setting === 'enabled' && !tool.settings.initialized);
+          input.disabled = busy || (input.dataset.setting === 'allow_root_recovery' && !!reason && !optedIn) ||
+            (input.dataset.setting === 'enabled' && !tool.settings.initialized);
         });
         section.querySelectorAll('[data-action]').forEach(button => {
-          button.disabled = busy || (button.dataset.action !== 'initialize' && !tool.settings.initialized);
+          button.disabled = busy || (button.dataset.action === 'initialize' ? !!tool.linked_home : !tool.settings.initialized);
         });
         section.querySelectorAll('[data-reserve]').forEach(input => {
           input.disabled = busy;
@@ -305,6 +324,7 @@
       });
       root.querySelector('[data-refresh-error]').textContent = '';
     } catch (error) {
+      root.querySelectorAll('[data-setting="allow_root_recovery"], [data-create], [data-session-control], [data-herdr]').forEach(button => { button.disabled = true; });
       root.querySelector('[data-refresh-error]').textContent = 'Status refresh failed. Displayed values may be stale. ' + error.message;
     }
   }
@@ -342,6 +362,7 @@
     button.textContent = label;
     button.addEventListener('click', run);
     parent.append(button);
+    return button;
   }
   async function changeSession(panel, offset, payload, question) {
     if (panel.hasAttribute('aria-busy') || (question && !window.confirm(question))) return;
@@ -380,11 +401,16 @@
       const category = window.prompt('Group (blank to clear)', group || '');
       if (category !== null) submit('organize', {name: name.trim() || null, group: category.trim() || null});
     });
-    if (instance) control(card, 'Stop', () => submit('stop', {instance}, 'Stop ' + id + ' in Herdr? Unsaved work may be lost.'));
+    function managed(label, run, kind = 'launch') {
+      const button = control(card, label, run);
+      button.dataset.sessionControl = kind;
+      button.disabled = panel.hasAttribute('data-no-core') || (kind === 'launch' && panel.hasAttribute('data-no-launch'));
+    }
+    if (instance) managed('Stop', () => submit('stop', {instance}, 'Stop ' + id + ' in Herdr? Unsaved work may be lost.'), 'stop');
     if (['closed','review','pending'].includes(intent) && !['running','resuming'].includes(entry.state)) {
       const closed = intent === 'closed';
-      control(card, closed ? 'Resume' : 'Retry', () => launchSession(panel, offset, {id, action: closed ? 'resume' : 'retry'}, entry.recovery.preferences));
-      if (intent === 'pending' && ['claude','codex'].includes(tool)) control(card, 'Remap', () => {
+      managed(closed ? 'Resume' : 'Retry', () => launchSession(panel, offset, {id, action: closed ? 'resume' : 'retry'}, entry.recovery.preferences));
+      if (intent === 'pending' && ['claude','codex'].includes(tool)) managed('Remap', () => {
         const cwd = window.prompt('New absolute project directory', project);
         if (cwd) submit('remap', {cwd}, 'Allow automatic recovery as root in ' + cwd + '?');
       });
@@ -749,8 +775,8 @@
       if (button.dataset.herdr) {
         const choice = button.dataset.herdr;
         const prompt = choice === 'enable'
-          ? 'Download and enable Herdr Core? Connected clients get root shell access. Agents with recovery enabled may reopen pending sessions.'
-          : 'Stop idle Core and disable startup? Saved state will be preserved.';
+          ? 'Download and enable Herdr Core? Connected clients get root shell access. Automatic recovery requires separate permission after setup.'
+          : 'Stop idle Core, disable startup and clear automatic recovery permissions? Saved sessions will be preserved.';
         if (!window.confirm(prompt)) return;
         await request({action: 'herdr', choice, confirm: true});
         message.textContent = 'Herdr request queued.';

@@ -1,5 +1,7 @@
 Desktop preview for server review. Don't publish this draft as a supported beta yet.
 
+Unraid displays 0.10.3 as `0000.0010.0003`. Start Herdr Core before granting [recovery permissions](docs/herdr-integration.md#recovery-permissions). Disabling Core clears those permissions. Enabling it clears any stale grants. Routine restarts preserve grants. If setup detects a linked agent home, [review the migration steps](docs/migration.md) before making changes.
+
 Unraid displays 0.10.2 as `0000.0010.0002`. This release protects unsaved conversations when a restore marker disappears, distinguishes cleanup warnings from save failures and preserves fresh install settings across retries. See the [recovery guide](docs/recovery.md) before retrying an interrupted operation.
 
 0.10.0 adds optional [machine overrides](docs/skillshare.md#machine-overrides-for-claude-code-and-codex) for Claude Code and Codex. Disable sync for agents using machine folders before downgrading. Sessions now distinguishes managed stops from interruptions.

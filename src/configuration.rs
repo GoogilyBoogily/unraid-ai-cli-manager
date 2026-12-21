@@ -352,6 +352,9 @@ pub(crate) fn save_settings(environment: &Environment, change: SettingsChange) -
     }
     let _lock = jobs::lock_file(&environment.path("/run/ai-cli-manager/settings.lock"))?;
     let before = environment.settings()?;
+    if change.allow_root_recovery == Some(true) && change.tool.is_some() {
+        crate::herdr::require_ready(environment, before.herdr_enabled)?;
+    }
     let mut settings = before.clone();
     if let Some(days) = change.closed_session_days {
         if change.tool.is_some() {
@@ -414,14 +417,20 @@ pub(crate) fn save_settings(environment: &Environment, change: SettingsChange) -
             }
             selected.encrypt_credentials = enabled;
         }
-        if let Some(consent) = change.allow_root_recovery {
-            selected.allow_root_recovery = consent;
-        }
         if let Some(defer) = change.defer_while_active {
             selected.defer_while_active = defer;
         }
         if let Some(enabled) = change.enabled {
             selected.enabled = enabled;
+        }
+        if let Some(consent) = change.allow_root_recovery {
+            if consent && (!selected.enabled || !selected.initialized) {
+                return Err(ManagerError::Rejected(
+                    "agent_not_ready",
+                    "initialize and enable the agent before allowing automatic recovery",
+                ));
+            }
+            selected.allow_root_recovery = consent;
         }
         if let Some(automatic) = change.automatic_updates {
             selected.automatic_updates = automatic;

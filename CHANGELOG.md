@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.3 — Development
+
+- Require a ready Herdr Core and an enabled, initialized agent before granting automatic recovery. Keep session history available offline.
+- Clear recovery permissions when explicitly disabling or enabling Core. Routine restarts preserve them.
+- Identify linked agent homes before setup and leave their targets untouched.
+
 ## 0.10.2 — Development
 
 - Protect newer live conversations when a restore marker goes missing.

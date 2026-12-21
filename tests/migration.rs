@@ -471,3 +471,28 @@ fn inconsistent_legacy_inputs_block_preflight_and_takeover() {
         );
     }
 }
+
+#[test]
+fn linked_codex_home_blocks_setup_before_install_or_policy_changes() {
+    let f = common::Fixture::new();
+    f.mount();
+    f.manager_programs();
+    let state = f.root().join("mnt/user/appdata/external");
+    f.write("mnt/user/appdata/external/config.toml", "keep=true");
+    std::os::unix::fs::symlink(&state, f.root().join("root/.codex")).unwrap();
+    let result = f.command(&["preflight", "--tool", "codex", "--json"]);
+    assert!(!result.status.success());
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["tools"]["codex"]["error_code"], "linked_agent_home");
+    let status = f.json(&["status", "--tool", "codex", "--json"]);
+    assert_eq!(status["tools"]["codex"]["linked_home"], true);
+    let job = f.wait(&f.json(&["__internal", "initialize", "--tool", "codex"]));
+    assert_eq!(job["error_code"], "linked_agent_home", "{job}");
+    assert_eq!(job["installation"], "not_attempted");
+    assert_eq!(fs::read_link(f.root().join("root/.codex")).unwrap(), state);
+    assert_eq!(
+        fs::read_to_string(state.join("config.toml")).unwrap(),
+        "keep=true"
+    );
+    assert_eq!(fs::read_dir(state).unwrap().count(), 1);
+}

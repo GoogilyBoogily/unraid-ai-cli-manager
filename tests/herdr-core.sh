@@ -42,12 +42,15 @@ cp /archive "$2"
 CURL
 chmod 700 "$r/bin/"{curl,update_cron}
 cp /proc/meminfo "$r/proc"
+# Older versions let users grant recovery before installing Core.
+mkdir -p "$r/boot/config/plugins/ai-cli-manager"
+echo '{"backup_interval_minutes":15,"claude":{"enabled":false,"initialized":false,"automatic_updates":true,"allow_root_recovery":true},"codex":{"enabled":false,"initialized":false,"automatic_updates":true}}' > "$r/boot/config/plugins/ai-cli-manager/settings.json"
 /manager __internal herdr enable --confirm | jq -e .enqueued
 for attempt in {1..100}; do
   if /manager status --json | jq -e ".herdr.ready" >/dev/null; then break; fi
   sleep 0.05
 done
-/manager status --json | jq -e '.herdr.ready'
+/manager status --json | jq -e '.herdr.ready and .tools.claude.settings.allow_root_recovery != true'
 core="$r/run/ai-cli-manager/herdr"
 store="$r/mnt/user/appdata/herdr-core"
 status() {
@@ -137,7 +140,9 @@ sleep 5
 /manager status --json | jq -e '.monitor_running and .herdr.ready and .tools.claude.accepting_sessions and .tools.claude.root_recovery_consent_required'
 jq -e '.records["abc-123"].intent=="pending"' "$journal"
 test "$(wc -l </tmp/launches)" -eq 1
+if echo '{"tool":"pi","allow_root_recovery":true}' | /manager __internal settings; then exit 1; fi
 echo '{"tool":"claude","allow_root_recovery":true}' | /manager __internal settings
+/manager status --json | jq -e '.tools.claude.root_recovery_consent_required == false and .tools.codex.root_recovery_consent_required'
 await_active
 test "$(wc -l </tmp/launches)" -eq 2
 grep -Fx '["--resume", "abc-123"]' /tmp/launches
@@ -304,5 +309,5 @@ test ! -e /tmp/replayed
 mv "$r/run/ai-cli-manager/stopping" "$r/stopped-last"
 /manager __internal herdr-worker disable
 test ! -e "$r/root/.local/bin/herdr-core"
-/manager status --json | jq -e '.herdr.enabled == false'
+/manager status --json | jq -e '.herdr.enabled == false and .tools.claude.settings.allow_root_recovery != true'
 SCENARIO

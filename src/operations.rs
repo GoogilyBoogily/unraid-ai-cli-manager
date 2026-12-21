@@ -464,6 +464,7 @@ pub(crate) fn initialize(
             "user shares are not mounted",
         ));
     }
+    tools::check_state_directory(environment, tool)?;
     let launcher = environment.path(tool.launcher());
     let launcher_present = tools::entry_exists(&launcher)?;
     let store = environment.path(environment.settings()?.storage_path(tool));

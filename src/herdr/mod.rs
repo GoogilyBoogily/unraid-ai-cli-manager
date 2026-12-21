@@ -59,6 +59,12 @@ fn settings(env: &Environment, enabled: bool) -> Result<()> {
     let before = env.settings()?;
     let mut next = before.clone();
     next.herdr_enabled = enabled;
+    // Older dashboards accepted grants even before Core was installed. An
+    // explicit enable must never turn those stale grants into root launches.
+    // Ordinary startup and array cycling leave the saved grants alone.
+    for tool in Tool::ALL {
+        next.tool_mut(tool).allow_root_recovery = false;
+    }
     next.validate()?;
     write_json(&path, &next)?;
     if let Err(e) = crate::unraid::reconcile_cron(env) {
@@ -255,6 +261,16 @@ pub(crate) fn watchdog(env: &Environment) -> Result<()> {
         }
     }
     enqueue(env, Action::Start).map(|_| ())
+}
+
+pub(crate) fn require_ready(env: &Environment, enabled: bool) -> Result<()> {
+    if !enabled || status(env, enabled)["ready"] != true {
+        return Err(ManagerError::Rejected(
+            "herdr_not_ready",
+            "start Herdr Core before managing session recovery",
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn status(env: &Environment, enabled: bool) -> Value {

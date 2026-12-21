@@ -1,5 +1,7 @@
 # Migration from UserScripts
 
+If preflight reports `linked_agent_home`, stop before adoption. Check for a boot script linking the agent home to appdata. Preserve the target and boot script, close the agent and plan a supervised migration to a real RAM directory. Setup stops before writing through the link.
+
 Desktop development doesn't run this migration on production. Use this procedure only during the supervised server phase, after reviewing the pushed commit and package.
 
 ## Before takeover

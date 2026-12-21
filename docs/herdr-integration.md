@@ -10,7 +10,9 @@ These options override Claude’s home `auto` default and Codex’s home `danger
 
 ## Recovery permissions
 
-Starting with 0.9.1, installing Core and permitting automatic recovery are separate decisions. Under **Agents**, check **Allow Herdr to automatically resume interrupted sessions as root** for each agent you trust. Review pending sessions first. Enabling recovery can launch them immediately. Turning it off leaves running sessions alone and keeps tracking interruptions.
+Session history works without Herdr. To allow automatic recovery, initialize and enable the agent, start Core, then review pending sessions. Under **Agents**, check **Allow Herdr to automatically resume interrupted sessions as root** for each agent you trust. This can launch pending sessions immediately.
+
+You can revoke permission while Core is offline. Turning recovery off leaves running sessions alone and keeps tracking interruptions. Explicitly disabling Core clears recovery permissions. Enabling a previously disabled Core also clears stale permissions from older versions. Routine restarts preserve permission.
 
 Upgrades from 0.9.0 leave Claude Code and Codex automatic recovery off until you opt in. Their manual Start, Resume and Retry actions remain available. OpenCode and Pi retain existing consent and require it for manual launches too. In JSON status, check each tool’s `root_recovery_consent_required`. A value of `true` blocks automatic recovery. Other readiness and trust checks still apply after consent.
 

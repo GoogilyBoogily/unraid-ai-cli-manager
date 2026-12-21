@@ -78,10 +78,12 @@ fn tool_status(
     } else {
         "Disabled"
     };
-    let installed = match tools::inspect_live(environment, tool) {
+    let state_check = tools::check_state_directory(environment, tool);
+    let linked_home = matches!(&state_check, Err(error) if error.code() == "linked_agent_home");
+    let installed = match state_check.and_then(|()| tools::inspect_live(environment, tool)) {
         Ok(package) => Some(package.version),
         Err(error) => {
-            if setting.initialized {
+            if setting.initialized || linked_home {
                 errors.push(SafeFailure::from(&error));
             }
             None
@@ -282,7 +284,8 @@ fn tool_status(
         .path(format!("/run/ai-cli-manager/{}-session-error", tool.name()))
         .exists();
     let mut report = json!({
-        "root_recovery_consent_required":!setting.allow_root_recovery,
+        "linked_home":linked_home,
+        "root_recovery_consent_required":!settings.herdr_enabled || !setting.allow_root_recovery,
         "session_recovered":environment.path(format!("/run/ai-cli-manager/{}-index-recovered",tool.name())).exists(),
         "session_warning":session_warning || environment.path(format!("/run/ai-cli-manager/{}-index-invalid",tool.name())).exists(),
         "readiness":readiness,"operational":operational,"operation":operation,
