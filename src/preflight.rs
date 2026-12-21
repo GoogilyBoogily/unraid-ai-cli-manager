@@ -40,7 +40,7 @@ fn adoption(environment: &Environment, tool: Tool, path: &str) -> Result<Value> 
         ));
     }
     tools::inspect_live(environment, tool)?;
-    configuration::plan_policy(environment, tool, false)?;
+    configuration::plan_policy(environment, tool, false, true)?;
     let marker = environment.path(tool.marker()).is_file();
     let active = tools::active_tool(environment, tool)?;
     if active && !marker {

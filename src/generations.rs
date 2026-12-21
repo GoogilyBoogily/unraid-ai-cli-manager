@@ -1238,8 +1238,13 @@ pub(crate) fn restore(
     tool: Tool,
     deadline: Instant,
 ) -> Result<OperationOutcome> {
-    if environment.path(tool.marker()).exists() {
+    if tools::entry_exists(&environment.path(tool.marker()))? {
         tools::inspect_live(environment, tool)?;
+        // A hot plugin upgrade reuses this boot's RAM state. Reconcile only
+        // managed hooks while the restore worker holds the tool lock.
+        if tool == Tool::Codex && environment.settings()?.tool(tool).enabled {
+            crate::configuration::reconcile_live_codex_hooks(environment, true)?;
+        }
         return Ok(OperationOutcome::unchanged(
             json!({"ram_authoritative":true}),
         ));
@@ -1343,9 +1348,17 @@ fn install_prepared(
     }
     tools::protect_state(&live)?;
     tools::install_launchers(environment, tool, &manifest.package)?;
-    let policy = crate::configuration::plan_policy(environment, tool, false)?;
-    crate::configuration::apply_policy(environment, &policy)?;
-    crate::configuration::record_policy(environment, tool)?;
+    let policy = crate::configuration::plan_policy(
+        environment,
+        tool,
+        false,
+        environment.settings()?.tool(tool).enabled,
+    )?;
+    crate::configuration::apply_policy(environment, &policy)
+        .and_then(|()| crate::configuration::record_policy(environment, tool))
+        .map_err(|error| {
+            error.after_rollback(crate::configuration::rollback_policy(environment, &policy))
+        })?;
 
     Ok(OperationOutcome::persisted(
         json!({"generation_identifier":manifest.generation_identifier}),

@@ -73,7 +73,7 @@ For Claude, read the version and relative executable from that generation's mani
 
 For Codex, use a separate empty export directory and copy `GENERATION/root/.codex/` to `EXPORT/.codex/` with `rsync -a`. For formats 2 and 3, also copy `.codex/packages/` from the package root to `EXPORT/.codex/packages/` with `rsync -a`. The complete `packages/standalone` release tree and relative current selector must be present. Don't export only the `codex` executable. Run SQLite `quick_check` against each exported database and verify package helpers before considering the export usable.
 
-Inspect the exported Claude `settings.json` or Codex `hooks.json` before switching to UserScripts. Remove only manager-owned `ai-cli-manager __internal signal` commands from the export. Preserve user hooks and review vendor update policy separately. The last saved generation can still contain these commands because uninstall saves before removing live hooks.
+Uninstall removes the managed Codex commands from `/etc/codex/requirements.toml`. Before switching to UserScripts, inspect the exported Claude `settings.json` and any legacy Codex `hooks.json`. Remove only manager-owned `ai-cli-manager __internal signal` commands from the export. Preserve user hooks and review vendor update policy separately. The last saved generation can still contain these commands because uninstall saves before removing live hooks.
 
 Keep the original legacy script references with the export. The retained `legacy-migration-backup` is an additional before-image, not a replacement for exporting the newest committed generation.
 

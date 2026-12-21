@@ -217,7 +217,6 @@ impl Layout {
 
 pub(crate) struct SessionHooks {
     pub(crate) file: PolicyFile,
-    pub(crate) requires_trust: bool,
     pub(crate) close_reasons: &'static [&'static str],
     pub(crate) resume: Option<&'static str>,
 }
@@ -305,7 +304,6 @@ static CLAUDE: Adapter = Adapter {
     policy: &[PolicyFile::ClaudeSettings],
     hooks: Some(SessionHooks {
         file: PolicyFile::ClaudeSettings,
-        requires_trust: false,
         close_reasons: &["clear", "resume", "logout", "prompt_input_exit"],
         resume: Some("claude --resume"),
     }),
@@ -343,14 +341,13 @@ static CODEX: Adapter = Adapter {
     policy: &[
         PolicyFile::DaemonSettings,
         PolicyFile::CodexConfiguration,
-        PolicyFile::CodexHooks,
         PolicyFile::CodexRequirements,
+        PolicyFile::CodexHooks,
         PolicyFile::CodexSelection,
         PolicyFile::DaemonSelection,
     ],
     hooks: Some(SessionHooks {
-        file: PolicyFile::CodexHooks,
-        requires_trust: true,
+        file: PolicyFile::CodexRequirements,
         close_reasons: &[],
         resume: Some("codex resume"),
     }),
@@ -375,7 +372,6 @@ static PI: Adapter = Adapter {
     policy: &[PolicyFile::PiExtension],
     hooks: Some(SessionHooks {
         file: PolicyFile::PiExtension,
-        requires_trust: false,
         close_reasons: &["new", "resume", "fork", "quit"],
         resume: Some("pi --session"),
     }),
@@ -403,7 +399,6 @@ static OPENCODE: Adapter = Adapter {
     policy: &[PolicyFile::OpenCodePlugin],
     hooks: Some(SessionHooks {
         file: PolicyFile::OpenCodePlugin,
-        requires_trust: false,
         close_reasons: &["switch"],
         resume: Some("opencode --session"),
     }),

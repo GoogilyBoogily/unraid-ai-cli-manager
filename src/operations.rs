@@ -388,7 +388,7 @@ fn update(
         updates.own(&candidate.version, true);
         updates.save(&root)?;
     }
-    let policy = configuration::plan_policy(environment, tool, false)?;
+    let policy = configuration::plan_policy(environment, tool, false, latest.tool(tool).enabled)?;
     if wait_for_idle && active_sessions(environment, tool)? {
         return defer_update(environment, tool, automatic, &target);
     }
@@ -533,7 +533,7 @@ pub(crate) fn initialize(
     } else {
         None
     };
-    let policy = configuration::plan_policy(environment, tool, fresh && consent)?;
+    let policy = configuration::plan_policy(environment, tool, fresh && consent, true)?;
     let before = environment.settings()?;
     let mut migration = crate::migration::begin(environment, tool, &policy)?;
     let mut outcome = OperationOutcome::unchanged(json!({}));

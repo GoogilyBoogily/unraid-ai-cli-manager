@@ -119,7 +119,7 @@ Complete the [distribution checklist](distribution.md) before changing either ma
 
 ### Session observations
 
-Use disposable sessions for each CLI. Verify SessionStart, Stop and SessionEnd delivery and inspect Codex hook trust. Compare the session ID, original working directory and running process with the private session list. Check concurrent sessions, normal exits, ambiguous ends, interrupted sessions, offline cold boot, missing projects and repeated array starts. Check that viewing Sessions starts no agent. Explicitly start a disposable native session and confirm Herdr ownership before using Stop. Manually verify the copied resume command opens the same session at an idle prompt. Keep IDs, directories and transcripts out of shared reports.
+Use disposable sessions for each CLI. Verify SessionStart, Stop and SessionEnd delivery. In a new Codex session, check `/hooks` for exactly one managed signal per event and verify unrelated user hooks retain their original trust. Compare the session ID, original working directory and running process with the private session list. Check concurrent sessions, normal exits, ambiguous ends, interrupted sessions, offline cold boot, missing projects and repeated array starts. Check that viewing Sessions starts no agent. Explicitly start a disposable native session and confirm Herdr ownership before using Stop. Manually verify the copied resume command opens the same session at an idle prompt. Keep IDs, directories and transcripts out of shared reports.
 
 ## 0.1.6 adapter verification
 

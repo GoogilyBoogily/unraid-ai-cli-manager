@@ -34,6 +34,18 @@ pub(crate) enum PolicyFile {
     DaemonSettings,
 }
 impl PolicyFile {
+    pub(crate) fn validate_hook_path(self, environment: &Environment) -> Result<()> {
+        if matches!(self, Self::CodexRequirements | Self::CodexHooks)
+            && self.path(environment).ancestors().any(Path::is_symlink)
+        {
+            return Err(ManagerError::Rejected(
+                "unsafe_path",
+                "cannot edit linked Codex hook configuration",
+            ));
+        }
+        Ok(())
+    }
+
     pub(crate) fn extension(self) -> Option<&'static [u8]> {
         match self {
             Self::PiExtension => Some(include_bytes!("hooks/pi.ts")),
@@ -65,10 +77,10 @@ pub(crate) struct PolicyChange {
 }
 
 impl PolicyChange {
-    pub(crate) fn hooks(file: PolicyFile, before: Vec<u8>, after: Vec<u8>) -> Self {
+    pub(crate) fn new(file: PolicyFile, before: Option<Vec<u8>>, after: Vec<u8>) -> Self {
         Self {
             file,
-            before: Some(before),
+            before,
             after,
         }
     }
@@ -135,10 +147,12 @@ pub(crate) fn plan_policy(
     environment: &Environment,
     tool: Tool,
     fresh_host_opt_in: bool,
+    enabled: bool,
 ) -> Result<Vec<PolicyChange>> {
     let files = tool.adapter().policy;
     let mut changes = Vec::new();
     for file in files {
+        file.validate_hook_path(environment)?;
         let path = file.path(environment);
         if file.extension().is_some() && path.ancestors().any(Path::is_symlink) {
             return Err(ManagerError::Rejected(
@@ -182,27 +196,34 @@ pub(crate) fn plan_policy(
                 content.to_vec()
             }
             PolicyFile::DaemonSettings => disable_daemon_updates(before.as_deref())?,
-            PolicyFile::ClaudeSettings | PolicyFile::CodexHooks => {
+            PolicyFile::CodexHooks => {
+                let Some(bytes) = &before else {
+                    continue;
+                };
+                let Some(after) = crate::hooks::codex::legacy(bytes)? else {
+                    continue;
+                };
+                after
+            }
+            PolicyFile::ClaudeSettings => {
                 let mut document: Value = match &before {
                     Some(bytes) => serde_json::from_slice(bytes)?,
                     None => json!({}),
                 };
                 crate::hooks::install(&mut document, tool)?;
-                if matches!(file, PolicyFile::ClaudeSettings) {
-                    let object = document.as_object_mut().ok_or(ManagerError::Rejected(
+                let object = document.as_object_mut().ok_or(ManagerError::Rejected(
+                    "invalid_settings",
+                    "Claude settings must be an object",
+                ))?;
+                let environment_values = object
+                    .entry("env")
+                    .or_insert_with(|| json!({}))
+                    .as_object_mut()
+                    .ok_or(ManagerError::Rejected(
                         "invalid_settings",
-                        "Claude settings must be an object",
+                        "Claude env settings must be an object",
                     ))?;
-                    let environment_values = object
-                        .entry("env")
-                        .or_insert_with(|| json!({}))
-                        .as_object_mut()
-                        .ok_or(ManagerError::Rejected(
-                            "invalid_settings",
-                            "Claude env settings must be an object",
-                        ))?;
-                    environment_values.insert("DISABLE_AUTOUPDATER".to_owned(), json!("1"));
-                }
+                environment_values.insert("DISABLE_AUTOUPDATER".to_owned(), json!("1"));
                 serde_json::to_vec_pretty(&document)?
             }
             PolicyFile::CodexConfiguration | PolicyFile::CodexRequirements => {
@@ -238,6 +259,9 @@ pub(crate) fn plan_policy(
                         "Codex features must be a table",
                     ));
                 }
+                if matches!(file, PolicyFile::CodexRequirements) {
+                    crate::hooks::codex::reconcile(&mut document, enabled)?;
+                }
                 document["check_for_update_on_startup"] = toml_edit::value(false);
                 document[features]["in_app_updates"] = toml_edit::value(false);
                 if matches!(file, PolicyFile::CodexConfiguration) && fresh_host_opt_in {
@@ -265,6 +289,7 @@ pub(crate) fn plan_policy(
 pub(crate) fn apply_policy(environment: &Environment, changes: &[PolicyChange]) -> Result<()> {
     let _lock = daemon_lock(environment, changes)?;
     for change in changes {
+        change.file.validate_hook_path(environment)?;
         let path = change.file.path(environment);
         if read_optional(&path)? != change.before {
             return Err(ManagerError::Rejected(
@@ -283,32 +308,40 @@ pub(crate) fn apply_policy(environment: &Environment, changes: &[PolicyChange]) 
     Ok(())
 }
 pub(crate) fn rollback_policy(environment: &Environment, changes: &[PolicyChange]) -> Result<()> {
+    // A concurrent edit to one file must not strand an earlier managed hook.
+    let mut result = Ok(());
     for change in changes.iter().rev() {
-        if change.before.as_deref() == Some(&change.after) {
-            continue;
-        }
-        let path = change.file.path(environment);
-        let current = read_optional(&path)?;
-        if current == change.before {
-            continue;
-        }
-        let _lock = daemon_lock(environment, std::slice::from_ref(change))?;
-        let expected = if change.file.extension().is_some() && change.after.is_empty() {
-            None
-        } else {
-            Some(change.after.as_slice())
-        };
-        if current.as_deref() != expected || read_optional(&path)? != current {
-            return Err(ManagerError::Rejected(
-                "policy_conflict",
-                "policy rollback would overwrite concurrent configuration edits",
-            ));
-        }
-        match &change.before {
-            Some(bytes) => write_bytes(&path, bytes)?,
-            None => fs::remove_file(&path)
-                .context("cannot remove manager-created policy file during rollback")?,
-        }
+        result = result.and(rollback_change(environment, change));
+    }
+    result
+}
+
+fn rollback_change(environment: &Environment, change: &PolicyChange) -> Result<()> {
+    if change.before.as_deref() == Some(&change.after) {
+        return Ok(());
+    }
+    change.file.validate_hook_path(environment)?;
+    let path = change.file.path(environment);
+    let current = read_optional(&path)?;
+    if current == change.before {
+        return Ok(());
+    }
+    let _lock = daemon_lock(environment, std::slice::from_ref(change))?;
+    let expected = if change.file.extension().is_some() && change.after.is_empty() {
+        None
+    } else {
+        Some(change.after.as_slice())
+    };
+    if current.as_deref() != expected || read_optional(&path)? != current {
+        return Err(ManagerError::Rejected(
+            "policy_conflict",
+            "policy rollback would overwrite concurrent configuration edits",
+        ));
+    }
+    match &change.before {
+        Some(bytes) => write_bytes(&path, bytes)?,
+        None => fs::remove_file(&path)
+            .context("cannot remove manager-created policy file during rollback")?,
     }
     Ok(())
 }
@@ -332,6 +365,34 @@ pub(crate) struct SettingsChange {
     pub(crate) enabled: Option<bool>,
     pub(crate) automatic_updates: Option<bool>,
     pub(crate) backup_interval_minutes: Option<u16>,
+}
+
+// Called only with the Codex tool lock held. A cold restore owns installation
+// until the live state has a regular boot marker.
+pub(crate) fn reconcile_live_codex_hooks(
+    environment: &Environment,
+    enabled: bool,
+) -> Result<Vec<PolicyChange>> {
+    if enabled {
+        let marker = environment.path(Tool::Codex.marker());
+        if !crate::tools::entry_exists(&marker)? {
+            return Ok(Vec::new());
+        }
+        if !marker
+            .symlink_metadata()
+            .context("cannot inspect Codex restore marker")?
+            .is_file()
+        {
+            return Err(ManagerError::Rejected(
+                "needs_attention",
+                "expected a regular Codex restore marker before enabling hooks",
+            ));
+        }
+    }
+    let changes = crate::hooks::codex_changes(environment, enabled)?;
+    apply_policy(environment, &changes)
+        .map_err(|error| error.after_rollback(rollback_policy(environment, &changes)))?;
+    Ok(changes)
 }
 
 pub(crate) fn save_settings(environment: &Environment, change: SettingsChange) -> Result<()> {
@@ -452,25 +513,40 @@ pub(crate) fn save_settings(environment: &Environment, change: SettingsChange) -
         ));
     }
     settings.validate()?;
-    write_json(
-        &environment.path("/boot/config/plugins/ai-cli-manager/settings.json"),
-        &settings,
-    )?;
-    if let Err(error) = crate::unraid::reconcile_cron(environment) {
-        write_json(
-            &environment.path("/boot/config/plugins/ai-cli-manager/settings.json"),
-            &before,
-        )?;
-        crate::unraid::reconcile_cron(environment)?;
-        return Err(error);
+    let toggle_codex = settings.tool(Tool::Codex).enabled != before.tool(Tool::Codex).enabled;
+    let _codex_lock = toggle_codex
+        .then(|| jobs::lock_file(&environment.path(Tool::Codex.lock())))
+        .transpose()?;
+    let mut hooks = Vec::new();
+    if toggle_codex {
+        if crate::migration::recovery_required(environment, Tool::Codex)? {
+            return Err(ManagerError::Rejected(
+                "migration_recovery_required",
+                "recover the interrupted migration before changing Codex management",
+            ));
+        }
+        hooks = reconcile_live_codex_hooks(environment, settings.tool(Tool::Codex).enabled)?;
     }
-    if let Some(tool) = change.tool
-        && (!settings.tool(tool).enabled
-            || !settings.tool(tool).upstream_enabled
-            || !settings.tool(tool).automatic_updates
-            || settings.tool(tool).release_policy != before.tool(tool).release_policy)
-    {
-        crate::operations::clear_deferred(environment, tool)?;
+    let path = environment.path("/boot/config/plugins/ai-cli-manager/settings.json");
+    let publish = || -> Result<()> {
+        write_json(&path, &settings)?;
+        crate::unraid::reconcile_cron(environment)?;
+        if let Some(tool) = change.tool
+            && (!settings.tool(tool).enabled
+                || !settings.tool(tool).upstream_enabled
+                || !settings.tool(tool).automatic_updates
+                || settings.tool(tool).release_policy != before.tool(tool).release_policy)
+        {
+            crate::operations::clear_deferred(environment, tool)?;
+        }
+        Ok(())
+    };
+    if let Err(error) = publish() {
+        let rollback =
+            write_json(&path, &before).and_then(|()| crate::unraid::reconcile_cron(environment));
+        return Err(error
+            .after_rollback(rollback)
+            .after_rollback(rollback_policy(environment, &hooks)));
     }
     Ok(())
 }
@@ -518,8 +594,12 @@ pub(crate) fn restore_tool_settings(
     )
 }
 
-pub(crate) fn policy_is_current(environment: &Environment, tool: Tool) -> Result<bool> {
-    Ok(plan_policy(environment, tool, false)?
+pub(crate) fn policy_is_current(
+    environment: &Environment,
+    tool: Tool,
+    enabled: bool,
+) -> Result<bool> {
+    Ok(plan_policy(environment, tool, false, enabled)?
         .iter()
         .all(|change| change.before.as_deref() == Some(change.after.as_slice())))
 }

@@ -1,13 +1,22 @@
+pub(crate) mod codex;
 use crate::{
     configuration::read_optional,
     domain::{Context, ManagerError, Result, Tool},
     environment::Environment,
 };
+pub(crate) use codex::changes as codex_changes;
 use serde_json::{Value, json};
 const EVENTS: [&str; 3] = ["SessionStart", "Stop", "SessionEnd"];
 
+fn signal_command(tool: Tool) -> String {
+    format!(
+        "/usr/local/sbin/ai-cli-manager __internal signal --tool {} >/dev/null",
+        tool.name()
+    )
+}
+
 fn group(tool: Tool) -> Value {
-    json!({"hooks":[{"type":"command","command":format!("/usr/local/sbin/ai-cli-manager __internal signal --tool {} >/dev/null",tool.name()),"timeout":2}]})
+    json!({"hooks":[{"type":"command","command":signal_command(tool),"timeout":2}]})
 }
 
 fn remove_owned(groups: &mut Vec<Value>, owned: &Value) -> bool {
@@ -56,10 +65,22 @@ pub(crate) fn health(environment: &Environment, tool: Tool) -> Result<&'static s
     let Some(hooks) = &tool.adapter().hooks else {
         return Ok("Unsupported");
     };
+    hooks.file.validate_hook_path(environment)?;
     let Some(bytes) = read_optional(&hooks.file.path(environment))? else {
         return Ok("Missing");
     };
-    if let Some(expected) = hooks.file.extension() {
+    if tool == Tool::Codex {
+        let mut document = codex::parse(&bytes)?;
+        let config = crate::configuration::PolicyFile::CodexConfiguration.path(environment);
+        if codex::disabled(&document)
+            || codex::disabled(&codex::parse(&read_optional(&config)?.unwrap_or_default())?)
+        {
+            return Ok("Disabled by policy");
+        }
+        if codex::reconcile(&mut document, true)? {
+            return Ok("Missing");
+        }
+    } else if let Some(expected) = hooks.file.extension() {
         if bytes != expected {
             return Ok("Conflict");
         }
@@ -82,14 +103,24 @@ pub(crate) fn health(environment: &Environment, tool: Tool) -> Result<&'static s
         .exists()
     {
         Ok("Active")
-    } else if hooks.requires_trust {
-        Ok("Awaiting trust")
+    } else if tool == Tool::Codex {
+        Ok("Managed")
     } else {
         Ok("Configured")
     }
 }
 
 pub(crate) fn removal(
+    environment: &Environment,
+    tool: Tool,
+) -> Result<Vec<crate::configuration::PolicyChange>> {
+    if tool == Tool::Codex {
+        return codex_changes(environment, false);
+    }
+    Ok(remove_user_hook(environment, tool)?.into_iter().collect())
+}
+
+fn remove_user_hook(
     environment: &Environment,
     tool: Tool,
 ) -> Result<Option<crate::configuration::PolicyChange>> {
@@ -121,9 +152,9 @@ pub(crate) fn removal(
         if file.ancestors().any(std::path::Path::is_symlink) || before != expected {
             return Ok(None);
         }
-        return Ok(Some(crate::configuration::PolicyChange::hooks(
+        return Ok(Some(crate::configuration::PolicyChange::new(
             policy_file,
-            before,
+            Some(before),
             Vec::new(),
         )));
     }
@@ -142,9 +173,9 @@ pub(crate) fn removal(
     if !changed {
         return Ok(None);
     }
-    Ok(Some(crate::configuration::PolicyChange::hooks(
+    Ok(Some(crate::configuration::PolicyChange::new(
         policy_file,
-        before,
+        Some(before),
         serde_json::to_vec_pretty(&document)?,
     )))
 }

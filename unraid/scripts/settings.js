@@ -308,7 +308,7 @@
         if (tool.version_mismatch) field(notices, 'Version mismatch', 'Installed version differs from the selected release.');
         if (tool.update_deferred) field(notices, 'Automatic update', tool.deferral_reason === 'busy' ? 'Queued behind another job' : 'Waiting for sessions to exit or update checks to pass');
         if (tool.monitor?.error) field(notices, 'Monitor error', tool.monitor.error);
-        field(['Missing', 'Unsupported', 'Awaiting trust'].includes(tool.hook_health) ? notices : list, 'Agent hooks', tool.hook_health === 'Awaiting trust' ? 'Review with /hooks in Codex' : tool.hook_health);
+        field(['Missing', 'Unsupported', 'Disabled by policy'].includes(tool.hook_health) ? notices : list, 'Agent hooks', tool.hook_health === 'Managed' ? 'Managed · waiting for first signal' : tool.hook_health);
         field(list, 'Storage', tool.storage_path);
         if (Number.isFinite(tool.storage_available_bytes)) field(list, 'Available space', (tool.storage_available_bytes / 1073741824).toFixed(2) + ' GiB');
         if (tool.persistence_method) field(list, 'Last save method', tool.persistence_method === 'hardlink' ? 'Incremental with hardlinks' : 'Independent copy');

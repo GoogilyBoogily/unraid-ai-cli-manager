@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.4 — Development
+
+- Install the three Codex save and session hooks as managed commands. Preserve user hooks and their trust decisions.
+- Remove managed hooks when disabling Codex or uninstalling. Show whether the monitor has received a signal this boot.
+
 ## 0.10.3 — Development
 
 - Require a ready Herdr Core and an enabled, initialized agent before granting automatic recovery. Keep session history available offline.

@@ -6,7 +6,7 @@ One Unraid plugin for root's host-native Claude Code, Codex, OpenCode and Pi Cod
 
 **Pilot build. Server validation is in progress.** Installation and adoption have been exercised on one Unraid 7.4.1 host. The package targets x86_64 Unraid 7.3.4 through major version 7. Unraid 8 and prerelease OS versions are excluded. Compatibility bounds aren't a claim that every accepted version has been tested.
 
-Unraid displays release 0.10.3 as `0000.0010.0003`. See [version ordering](docs/distribution.md#version-ordering) for the mapping.
+Unraid displays release 0.10.4 as `0000.0010.0004`. See [version ordering](docs/distribution.md#version-ordering) for the mapping.
 
 ## Dashboard in 0.9.5
 
@@ -116,9 +116,11 @@ Credential changes and launcher switches request a save immediately. The monitor
 
 These are scheduling targets. Busy workers, unavailable storage and failed saves can delay persistence. Check the last successful save before restarting. A one-minute watchdog can start the monitor up to three times in five minutes. Periodic saves continue independently.
 
-Initialize/Adopt and restore add command hooks for `SessionStart`, `Stop` and `SessionEnd` to [Claude Code settings](https://code.claude.com/docs/en/hooks) and [Codex hooks.json](https://learn.chatgpt.com/docs/hooks). Review the commands in Codex with `/hooks`. The manager leaves trust decisions to you. The command sends only the tool name to a private local socket. The monitor never needs the conversation payload.
+The manager uses `SessionStart`, `Stop` and `SessionEnd` to track sessions and request a save. It installs commands in [Claude Code settings](https://code.claude.com/docs/en/hooks) and uses [Codex managed hooks](https://developers.openai.com/codex/hooks/#managed-hooks-in-local-codex) in `/etc/codex/requirements.toml`. The hook reads session metadata locally and sends only the tool name to the monitor.
 
-`Active` means the monitor received a signal this boot. Until then, check Codex trust manually. A missing or modified hook shows as `Missing`. Filesystem detection and periodic saves still work. Initialize/Adopt repairs changed options on the exact manager command. Uninstall removes that command from live configuration and keeps unrelated hooks. If a tool is disabled, its hooks stay dormant.
+Enabled Codex installations get the three fixed manager commands during initialization, restore and plugin upgrade. They need no manual trust prompt. The manager removes matching legacy groups from `~/.codex/hooks.json` and leaves other hooks and trust decisions alone. Disabling Codex management or uninstalling removes the managed commands. Existing processes can retain their prior configuration. Check `/hooks` in a new Codex session without interrupting ongoing work.
+
+**Managed** means the commands are configured. **Active** means the monitor received a signal this boot. **Disabled by policy** means the manager found an explicit hook opt-out in Codex configuration. If hooks are missing or disabled, filesystem monitoring and periodic saves still work, but the session list can have gaps.
 
 ## Desktop development
 
@@ -211,7 +213,7 @@ A hook records the session ID, first observed directory, activity time and state
 | Closed | Claude reported clear, resume, logout or prompt exit. |
 | Ended | The end hook did not establish intent. Codex reports the same reason for several kinds of termination. |
 
-With Core enabled, the manager can reopen an interrupted conversation at an idle prompt. It sends no task input. An interrupted index entry alone cannot trigger recovery. Check for an existing session and open the original directory before using the copied command. An unavailable directory leaves the record intact. Missing hooks, untrusted hooks and sessions started before adoption can leave gaps. Review Codex trust after the new SessionStart hook is installed.
+With Core enabled, the manager can reopen an interrupted conversation at an idle prompt. It sends no task input. An interrupted index entry alone cannot trigger recovery. Check for an existing session and open the original directory before using the copied command. An unavailable directory leaves the record intact. Missing or disabled hooks and sessions started before adoption can leave gaps.
 
 Settings keeps closed and ended metadata for 30 days by default. Set 0 for open records only or choose up to 365 days. The list filters expired entries immediately. Hooks and state saves prune them. Previous immutable recovery points retain their original data until rotation. Hook input above 64 KiB and indexes above 8 MiB trigger a warning. A malformed index is excluded from the next save. The next valid hook moves a malformed regular index to a private directory under `/root/.ai-cli-manager/session-recovery` and starts a new index. Review the RAM copy before reboot. Interrupted records stay available regardless of retention. If the index fills, the manager reports a warning and preserves existing records.
 

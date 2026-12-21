@@ -401,27 +401,71 @@ fn newer_manual_version_cannot_inherit_an_older_targets_policy_verification() {
 }
 
 #[test]
-fn codex_preserves_user_hooks_and_never_grants_trust() {
+fn codex_preserves_user_hooks_and_manages_only_fixed_signals() {
     let fixture = common::Fixture::new();
     fixture.mount();
     fixture.manager_programs();
+    fixture.claude("1.0.0");
     codex_installer(&fixture, "1.0.0");
-    fixture.write(
-        "root/.codex/hooks.json",
-        r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"keep-me"}]}]}}"#,
-    );
+    let user = r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"keep-me"}]}]}}"#;
+    fixture.write("root/.codex/hooks.json", user);
+    let policy = "etc/codex/requirements.toml";
+    let admin =
+        "# site policy\n[[hooks.Stop]]\nhooks = [{ type = 'command', command = 'site-hook' }]\n";
+    fixture.write(policy, admin);
     let job = fixture.wait(&fixture.json(&["__internal", "initialize", "--tool", "codex"]));
     assert_eq!(job["state"], "succeeded", "{job}");
     let file = fixture.root().join("root/.codex/hooks.json");
-    let mut hooks: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-    assert_eq!(hooks["hooks"]["Stop"][0]["hooks"][0]["command"], "keep-me");
-    assert_eq!(hooks["hooks"]["Stop"][1]["hooks"][0]["type"], "command");
+    assert_eq!(fs::read_to_string(&file).unwrap(), user);
+    let read = || fs::read_to_string(fixture.root().join(policy)).unwrap();
+    let managed = read();
+    assert!(managed.contains(admin));
+    assert!(!managed.contains("keep-me"));
+    assert!(!managed.contains("allow_managed_hooks_only"));
+    let doc = managed.parse::<toml_edit::DocumentMut>().unwrap();
+    for event in ["SessionStart", "Stop", "SessionEnd"] {
+        let index = usize::from(event == "Stop");
+        let command = &doc["hooks"][event][index]["hooks"][0];
+        assert_eq!(command["type"].as_str(), Some("command"));
+        assert_eq!(command["timeout"].as_integer(), Some(2));
+        assert_eq!(
+            command["command"].as_str(),
+            Some("/usr/local/sbin/ai-cli-manager __internal signal --tool codex >/dev/null")
+        );
+    }
     let status =
         || fixture.json(&["status", "--tool", "codex"])["tools"]["codex"]["hook_health"].clone();
-    assert_eq!(status(), "Awaiting trust");
-    hooks["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"] = 1.into();
-    fs::write(&file, hooks.to_string()).unwrap();
+    assert_eq!(status(), "Managed");
+    fixture.write(policy, admin);
     assert_eq!(status(), "Missing");
+    fixture.write(policy, &managed);
+    fixture.write("root/.codex/config.toml", "[features]\nhooks = false\n");
+    assert_eq!(status(), "Disabled by policy");
+    fixture.json(&["__internal", "uninstall"]);
+    assert!(read().contains(admin));
+    assert!(!read().contains("ai-cli-manager"));
+    assert_eq!(fs::read_to_string(&file).unwrap(), user);
+}
+
+#[test]
+fn codex_restores_managed_hooks_offline_without_creating_user_hooks() {
+    let f = common::Fixture::new();
+    f.mount();
+    f.manager_programs();
+    codex_installer(&f, "1.0.0");
+    let job = f.wait(&f.json(&["__internal", "initialize", "--tool", "codex"]));
+    assert_eq!(job["state"], "succeeded", "{job}");
+    let requirements = f.root().join("etc/codex/requirements.toml");
+    let expected = fs::read(&requirements).unwrap();
+    assert!(!f.root().join("root/.codex/hooks.json").exists());
+    fs::remove_file(&requirements).unwrap();
+    fs::remove_file(f.root().join("root/.codex-persist-restored")).unwrap();
+    fs::rename(f.root().join("root/.codex"), f.root().join("old")).unwrap();
+    fs::remove_file(f.root().join("root/.local/bin/codex")).unwrap();
+    let job = f.wait(&f.json(&["restore", "--tool", "codex"]));
+    assert_eq!(job["state"], "succeeded", "{job}");
+    assert_eq!(fs::read(&requirements).unwrap(), expected);
+    assert!(!f.root().join("root/.codex/hooks.json").exists());
 }
 
 fn change_policy(fixture: &common::Fixture, change: Value) -> bool {
@@ -1433,4 +1477,38 @@ fn fresh_setup_retries_without_adopting_after_save_or_cron_failure() {
             .contains("--operation update --tool claude")
         );
     }
+}
+
+#[test]
+fn manual_codex_maintenance_respects_disabled_management() {
+    let f = common::Fixture::new();
+    f.mount();
+    f.manager_programs();
+    codex_installer(&f, "1.0.0");
+    let job = f.wait(&f.json(&["__internal", "initialize", "--tool", "codex"]));
+    assert_eq!(job["state"], "succeeded", "{job}");
+    assert!(change_policy(&f, json!({"tool":"codex","enabled":false})));
+    codex_installer(&f, "1.1.0");
+    let job = f.wait(&f.json(&["update", "--tool", "codex"]));
+    assert_eq!(job["state"], "succeeded", "{job}");
+    let policy = f.root().join("etc/codex/requirements.toml");
+    assert!(
+        !fs::read_to_string(&policy)
+            .unwrap()
+            .contains("ai-cli-manager")
+    );
+    assert_eq!(
+        f.json(&["status", "--tool", "codex"])["tools"]["codex"]["hook_health"],
+        "Disabled"
+    );
+    fs::remove_file(f.root().join("root/.codex-persist-restored")).unwrap();
+    fs::rename(f.root().join("root/.codex"), f.root().join("old")).unwrap();
+    fs::remove_file(f.root().join("root/.local/bin/codex")).unwrap();
+    let job = f.wait(&f.json(&["restore", "--tool", "codex"]));
+    assert_eq!(job["state"], "succeeded", "{job}");
+    assert!(
+        !fs::read_to_string(&policy)
+            .unwrap()
+            .contains("ai-cli-manager")
+    );
 }

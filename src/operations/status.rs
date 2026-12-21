@@ -67,7 +67,7 @@ fn tool_status(
     if migration_blocked {
         errors.push(SafeFailure{code:"migration_recovery_required".to_owned(),message:"migration was interrupted; review and run Initialize/Adopt to recover before scheduling".to_owned()});
     }
-    let hook_health = if setting.initialized {
+    let hook_health = if setting.initialized && (tool != Tool::Codex || setting.enabled) {
         match crate::hooks::health(environment, tool) {
             Ok(state) => state,
             Err(error) => {
@@ -157,7 +157,8 @@ fn tool_status(
         .map(|value| serde_json::from_value(value.clone()))
         .transpose()?
         .unwrap_or_default();
-    let policy_current = match configuration::policy_is_current(environment, tool) {
+    let policy_current = match configuration::policy_is_current(environment, tool, setting.enabled)
+    {
         Ok(current) => current,
         Err(error) => {
             if setting.initialized {
