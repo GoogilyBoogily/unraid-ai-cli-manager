@@ -10,9 +10,8 @@ export SOURCE_DATE_EPOCH
 registry=${CARGO_HOME:-$HOME/.cargo}/registry
 export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$PWD=/src"$'\x1f'"--remap-path-prefix=$registry=/cargo/registry"
 export CFLAGS_x86_64_unknown_linux_musl="-ffile-prefix-map=$PWD=/src -ffile-prefix-map=$registry=/cargo/registry"
-version=$(sed -n 's/^version = "\([0-9][0-9.]*\)"$/\1/p' Cargo.toml | head -n1)
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Invalid package version' >&2; exit 1; }
 for program in cargo install tar xz sha256sum readelf python3; do command -v "$program" >/dev/null || { echo "Missing build tool: $program" >&2; exit 1; }; done
+version=$(python3 packaging/release.py version)
 cargo build --locked --release --no-default-features --target x86_64-unknown-linux-musl --bin ai-cli-manager
 binary=${CARGO_TARGET_DIR:-target}/x86_64-unknown-linux-musl/release/ai-cli-manager
 if readelf -l "$binary" | grep -q 'INTERP' || readelf -d "$binary" | grep -q 'NEEDED'; then echo 'Release binary must be fully static' >&2; exit 1; fi

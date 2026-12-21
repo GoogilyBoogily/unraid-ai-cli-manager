@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 import tomllib
+import xml.etree.ElementTree as XML
 
 
 def output(*command):
@@ -38,7 +39,19 @@ tools = {
 }
 
 
-def bundle(directory, commit, version, archive, build=False):
+def plugin_version(version):
+    # Unraid compares the raw XML values with strcmp for install and updateall.
+    # Padding the major also puts 0000.0010.0001 after every legacy 0.x.y.
+    parts = version.split(".")
+    require(
+        len(parts) == 3 and all(re.fullmatch(r"0|[1-9][0-9]{0,3}", p) for p in parts),
+        "Expected three release numbers from 0 to 9999 without leading zeros",
+    )
+    require(tuple(map(int, parts)) > (0, 10, 0), "Do not reissue legacy releases")
+    return ".".join(p.zfill(4) for p in parts)
+
+
+def bundle(directory, commit, version, sortable, archive, build=False):
     def read(path):
         if build or commit == output("git", "rev-parse", "HEAD"):
             return Path(path).read_bytes()
@@ -48,15 +61,21 @@ def bundle(directory, commit, version, archive, build=False):
     require(package.is_file() and not package.is_symlink(), "Missing regular package")
     checksum = digest(package.read_bytes())
     template = read("packaging/ai-cli-manager.plg.in").decode()
+    template = template.replace("@PLUGIN_VERSION@", sortable)
     template = template.replace("@VERSION@", version).replace("@SHA256@", checksum)
     for name, prefix in [(manifest, ""), (beta, "beta/")]:
         expected = template.replace("@CHANNEL@", prefix).encode()
+        require(
+            XML.fromstring(expected).get("version") == sortable,
+            "Manifest must use the sortable plugin version",
+        )
         if build:
             (directory / name).write_bytes(expected)
         require((directory / name).read_bytes() == expected, f"Wrong manifest: {name}")
 
     source = {
         "version": version,
+        "plugin_version": sortable,
         "commit": commit,
         "target": "x86_64-unknown-linux-musl",
         "epoch": int(output("git", "log", "-1", "--format=%ct", commit)),
@@ -88,8 +107,10 @@ def bundle(directory, commit, version, archive, build=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["build", "verify", "beta", "stable"])
-    parser.add_argument("directory", type=Path)
+    parser.add_argument(
+        "action", choices=["version", "build", "verify", "beta", "stable"]
+    )
+    parser.add_argument("directory", type=Path, nargs="?")
     parser.add_argument("--digest")
     parser.add_argument("--source")
     args = parser.parse_args()
@@ -108,7 +129,11 @@ def main():
         else Path("Cargo.toml").read_text()
     )
     version = tomllib.loads(cargo)["package"]["version"]
-    require(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version), "Invalid version")
+    sortable = plugin_version(version)
+    if args.action == "version":
+        print(version)
+        return
+    require(folder is not None, "Supply a bundle directory")
     archive = f"ai-cli-manager-{version}-x86_64-1.txz"
     if promote:
         require(
@@ -155,7 +180,7 @@ def main():
             )
         output("gh", "release", "download", tag, "--dir", str(folder))
     fingerprint, record = bundle(
-        folder, commit, version, archive, args.action == "build"
+        folder, commit, version, sortable, archive, args.action == "build"
     )
     if promote:
         require(fingerprint == args.digest, "Not the tested bundle")

@@ -193,6 +193,10 @@ On 2026-12-20, BadDong ran 0.9.5 with Herdr Core 0.1.23 and automatic recovery o
 
 All test terminals exited. No array events, reboot, automatic recovery or daemon restart ran. This trial exercised the backend directly. Browser interaction and recovery from cold storage still need separate validation.
 
+## BadDong 0.10.0 upgrade ordering
+
+BadDong 7.4.1 rejected 0.10.0 as older than 0.9.6. The supervised pilot used Plugin Manager’s forced option after verifying the version and package. Both the install and bulk update paths compare version strings with `strcmp`. On the next supervised upgrade, verify normal installation without forcing, the registered plugin version, package digest and manager preflight. No live 0.10.1 upgrade has been tested.
+
 ## BadDong 0.9.6 managed Codex resume
 
 BadDong upgraded through Plugin Manager to 0.9.6 (`2c3d170`). The registered manifest and installed binary matched the build. Both enabled agents passed preflight. OpenCode and Pi were disabled and had no installed packages.

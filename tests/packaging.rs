@@ -8,6 +8,7 @@ fn plugin_template_and_icon_are_valid_xml_with_bounded_hooks() {
             r#"
 import pathlib,xml.etree.ElementTree as E
 root=E.parse('packaging/ai-cli-manager.plg.in').getroot()
+assert root.attrib['version']=='@PLUGIN_VERSION@'
 assert root.tag=='PLUGIN' and root.attrib['name']=='ai-cli-manager'
 import subprocess
 files=root.findall('FILE')
@@ -47,8 +48,12 @@ fn archive_has_only_manager_files_and_checksum_matches_manifest() {
     let result=Command::new("python3").args(["-c",r#"
 import hashlib,json,pathlib,subprocess,tarfile,tempfile,os,xml.etree.ElementTree as E
 root=E.parse('dist/ai-cli-manager.plg').getroot()
+provenance=json.loads(pathlib.Path('dist/provenance.json').read_bytes())
+version=provenance['version']
+assert root.attrib['version']==provenance['plugin_version']=='.'.join(f'{int(n):04d}' for n in version.split('.'))
 entry=next(f for f in root.findall('FILE') if f.find('SHA256') is not None)
 name=pathlib.Path(entry.attrib['Name']).name
+assert name==f'ai-cli-manager-{version}-x86_64-1.txz'
 archive=pathlib.Path('dist',name)
 assert hashlib.sha256(archive.read_bytes()).hexdigest()==entry.findtext('SHA256')
 with tempfile.TemporaryDirectory(prefix="manager-installer-",dir="/tmp") as temporary:
@@ -78,7 +83,7 @@ with tarfile.open(archive) as package:
     assert 'Title="AI Agent Manager"' in header.splitlines()
     assert [line for line in header.splitlines() if line.startswith('Menu=')]==['Menu="Utilities"']
     assert root.attrib["launch"]=="Settings/CommandLineTools" and 'id="ai-cli-manager"' in body
-    assert f'src="/plugins/ai-cli-manager/scripts/settings.js?v={root.attrib["version"]}"' in body
+    assert f'src="/plugins/ai-cli-manager/scripts/settings.js?v={version}"' in body
     assert '<details data-technical>' in body and 'data-action="initialize" hidden' in body
     assert package.getmember('./usr/local/emhttp/plugins/ai-cli-manager/scripts/settings.js').size > 0
     members=package.getmembers()

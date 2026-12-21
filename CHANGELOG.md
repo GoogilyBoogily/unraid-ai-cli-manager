@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.1 — Development
+
+- Pad plugin versions so Unraid recognizes upgrades when a version component gains a digit.
+
 ## 0.10.0 — Development
 
 - Select an optional machine folder for shared Claude Code and Codex skills and instructions.

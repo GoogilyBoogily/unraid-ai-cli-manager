@@ -1,6 +1,12 @@
 # Distribution and promotion
 
-The plugin has one identity, one numeric version and one archive per release. Development is a private draft created by GitHub Actions. Beta and Stable use the same archive with separate update URLs. Never rebuild to promote a candidate.
+The plugin has one identity, one release version and one archive per release. Development is a private draft created by GitHub Actions. Beta and Stable use the same archive with separate update URLs. Never rebuild to promote a candidate.
+
+## Version ordering
+
+Starting with 0.10.1, both manifests use four digits per component in the plugin version. Unraid displays `0000.0010.0001` for 0.10.1. [Plugin Manager](https://raw.githubusercontent.com/unraid/webgui/master/emhttp/plugins/dynamix.plugin.manager/scripts/plugin) compares these strings with PHP `strcmp` during installation and bulk updates. Padding the major component puts the new series after both `0.9.6` and `0.10.0`. Keep each release component within 0–9999. Never republish a legacy version with a padded manifest.
+
+Set the release version in Cargo as usual. The package filename, GitHub tag, CLI preflight and Settings script URL still use that version. For automation comparing installed versions, match the manifest against `plugin_version` in `provenance.json` and the manager against `version`. Use the original manifest and verifier from the matching source commit for older bundles.
 
 ## Development
 

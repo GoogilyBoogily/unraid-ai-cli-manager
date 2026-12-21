@@ -1,11 +1,12 @@
 <?xml version="1.0" standalone="yes"?>
-<PLUGIN name="ai-cli-manager" author="GoogilyBoogily" version="@VERSION@"
+<PLUGIN name="ai-cli-manager" author="GoogilyBoogily" version="@PLUGIN_VERSION@"
  min="7.3.4" max="7.999.999"
  pluginURL="https://raw.githubusercontent.com/GoogilyBoogily/unraid-ai-cli-manager/main/@CHANNEL@ai-cli-manager.plg"
  support="https://github.com/GoogilyBoogily/unraid-ai-cli-manager/issues"
  launch="Settings/CommandLineTools" icon="terminal">
 <CHANGES>
 ### @VERSION@
+Unraid displays @PLUGIN_VERSION@ so updates sort correctly across digit changes.
 Select optional machine folders for Claude and Codex in Skillshare. Disable those syncs before downgrading.
 Sessions distinguishes managed stops from interruptions.
 Managed Codex sessions run without the shared daemon. Confirm idle resumes without sending a prompt.

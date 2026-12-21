@@ -68,8 +68,14 @@ esac
     tool = ["python3", "packaging/release.py"]
     run(*tool, "build", bundle)
     sums = hashlib.sha256((bundle / "SHA256SUMS").read_bytes()).hexdigest()
+    provenance = json.loads((bundle / "provenance.json").read_bytes())
     for suffix, channel in [("", ""), ("-beta", "beta/")]:
         manifest = XML.parse(bundle / f"ai-cli-manager{suffix}.plg").getroot()
+        assert manifest.attrib["version"] == ".".join(
+            f"{int(n):04d}" for n in version.split(".")
+        )
+        assert provenance["version"] == version
+        assert provenance["plugin_version"] == manifest.attrib["version"]
         assert manifest.attrib["pluginURL"].endswith(
             "/main/" + channel + "ai-cli-manager.plg"
         )
@@ -139,3 +145,55 @@ esac
     check("stable", True)
     info["isDraft"] = True
     check()
+
+    # Exercise the generated XML through the comparison used by Plugin Manager.
+    php = os.environ.get("AI_CLI_MANAGER_PHP", "php")
+    previous = ["0.9.6", "0.10.0"]
+    for release in [
+        "0.10.1",
+        "0.10.9",
+        "0.10.10",
+        "0.99.99",
+        "0.100.0",
+        "1.0.0",
+        "9.9999.9999",
+        "10.0.0",
+        "9999.9999.9999",
+    ]:
+        Path("Cargo.toml").write_text(f'[package]\nversion = "{release}"\n')
+        candidate = lab / release
+        candidate.mkdir()
+        (candidate / f"ai-cli-manager-{release}-x86_64-1.txz").write_bytes(b"fixture")
+        run(*tool, "build", candidate)
+        current = (
+            XML.parse(candidate / "ai-cli-manager.plg").getroot().attrib["version"]
+        )
+        assert (
+            current
+            == XML.parse(candidate / "ai-cli-manager-beta.plg")
+            .getroot()
+            .attrib["version"]
+        )
+        for installed in previous:
+            run(
+                php,
+                "-n",
+                "-r",
+                "exit(strcmp($argv[1],$argv[2]) > 0 && version_compare($argv[1],$argv[2],'>') ? 0 : 1);",
+                current,
+                installed,
+            )
+        previous = [current]
+
+    for invalid in [
+        "0.10.0",
+        "0.9.6",
+        "1.01.0",
+        "1.0.0-beta",
+        "1.0",
+        "10000.0.0",
+        "1.10000.0",
+        "1.0.10000",
+    ]:
+        Path("Cargo.toml").write_text(f'[package]\nversion = "{invalid}"\n')
+        run(*tool, "version", success=False)
